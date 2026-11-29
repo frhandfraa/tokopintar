@@ -83,7 +83,7 @@ def get_all_products():
     if min_rating is not None:
         query = query.filter(Product.rating >= min_rating)
     if in_stock:
-        query = query.filter(Product.stock > 0)
+        query = Product.query.filter(Product.stock > 0)
 
     if sort_query == "price_asc":
         query = query.order_by(Product.price.asc())
