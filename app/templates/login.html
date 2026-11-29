@@ -376,8 +376,20 @@
         // Tampilkan pesan error jika gagal dari redirect OAuth
         const urlErr = new URLSearchParams(window.location.search).get('error');
         if (urlErr) {
+            const errMap = {
+                facebook_config_missing: 'Konfigurasi FB_APP_ID / FB_APP_SECRET belum lengkap di .env.',
+                facebook_invalid_secret: 'FB_APP_SECRET di .env tidak cocok dengan App Secret di Meta Developers.',
+                facebook_redirect_mismatch: 'FB_REDIRECT_URI tidak sama persis dengan Valid OAuth Redirect URIs di Meta Developers.',
+                facebook_token_failed: 'Gagal menukar token Facebook (cek FB_APP_SECRET, FB_REDIRECT_URI, atau koneksi internet server).',
+                facebook_auth_denied: 'Login Facebook dibatalkan atau ditolak.',
+                oauth_state_invalid: 'Sesi login tidak cocok atau kedaluwarsa. Mulai ulang login di tab yang sama dan gunakan host yang sama (localhost atau 127.0.0.1).',
+                google_config_missing: 'Konfigurasi GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET belum lengkap di .env.',
+                google_token_failed: 'Gagal menukar token Google. Pastikan GOOGLE_CLIENT_SECRET dan Redirect URI cocok dengan Google Cloud Console.',
+                google_profile_failed: 'Google berhasil dihubungi, tetapi data profil tidak dapat dibaca. Coba lagi.',
+                google_user_lookup_failed: 'Akun Google diterima, tetapi database pengguna tidak dapat diakses. Coba lagi atau periksa log server.'
+            };
             const alertBox = document.getElementById('alert-box');
-            alertBox.innerText = `Gagal masuk (${urlErr}). Silakan coba lagi.`;
+            alertBox.innerText = errMap[urlErr] || `Gagal masuk (${urlErr}). Silakan coba lagi.`;
             alertBox.classList.remove('d-none');
         }
 

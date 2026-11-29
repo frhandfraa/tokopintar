@@ -5,13 +5,14 @@ import smtplib
 from datetime import datetime, timedelta
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import bcrypt
 import requests
 from dotenv import load_dotenv
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 from flask_jwt_extended import create_access_token, get_jwt_identity, jwt_required
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import db
 from app.models import User
@@ -29,16 +30,23 @@ def get_fb_credentials():
     client_id = (
         os.getenv("FACEBOOK_CLIENT_ID")
         or os.getenv("FACEBOOK_APP_ID")
+        or os.getenv("FB_APP_ID")
         or os.getenv("FB_CLIENT_ID")
         or current_app.config.get("FACEBOOK_CLIENT_ID")
+        or current_app.config.get("FB_APP_ID")
     )
     client_secret = (
         os.getenv("FACEBOOK_CLIENT_SECRET")
         or os.getenv("FACEBOOK_APP_SECRET")
+        or os.getenv("FB_APP_SECRET")
         or os.getenv("FB_CLIENT_SECRET")
         or current_app.config.get("FACEBOOK_CLIENT_SECRET")
+        or current_app.config.get("FB_APP_SECRET")
     )
-    return client_id, client_secret
+    return (
+        client_id.strip() if isinstance(client_id, str) else client_id,
+        client_secret.strip() if isinstance(client_secret, str) else client_secret,
+    )
 
 
 def get_fb_redirect_uri():
@@ -121,6 +129,34 @@ def create_user_session_redirect(user, fallback_name):
     if user_role in ("admin", "pedagang"):
         return redirect("/api/admin/dashboard?oauth=success")
     return redirect("/api/products/view?oauth=success")
+
+
+def _redirect_if_loopback_mismatch(redirect_uri: str):
+    """Align request host with OAuth redirect_uri host before setting session cookies."""
+    parsed = urlparse(redirect_uri)
+    if parsed.netloc and parsed.netloc.lower() != request.host.lower():
+        qs = f"?{request.query_string.decode('utf-8')}" if request.query_string else ""
+        return redirect(f"{parsed.scheme}://{parsed.netloc}{request.path}{qs}")
+    return None
+
+
+def _consume_oauth_state(provider: str):
+    state_key = f"oauth_{provider}_state"
+    expected_state = session.get(state_key)
+    returned_state = request.args.get("state")
+
+    if not expected_state:
+        reason = "session_state_missing"
+    elif not returned_state:
+        reason = "callback_state_missing"
+    elif not secrets.compare_digest(expected_state, returned_state):
+        reason = "state_mismatch"
+    else:
+        session.pop(state_key, None)
+        return True
+
+    current_app.logger.warning("%s OAuth state validation failed (%s)", provider.capitalize(), reason)
+    return False
 
 
 def _wants_json():
@@ -368,16 +404,21 @@ def logout():
 # ==========================================
 @auth_bp.route("/google/login")
 def google_login():
-    client_id, _ = get_google_credentials()
+    client_id, client_secret = get_google_credentials()
     redirect_uri = get_google_redirect_uri()
 
-    if not client_id:
+    if not client_id or not client_secret:
         return redirect(url_for("auth.login_view", error="google_config_missing"))
 
+    host_fix = _redirect_if_loopback_mismatch(redirect_uri)
+    if host_fix:
+        return host_fix
+
     requested_role = request.args.get("role", "pembeli")
-    session["oauth_role"] = requested_role if requested_role in ("pembeli", "pedagang") else "pembeli"
+    session["oauth_google_role"] = requested_role if requested_role in ("pembeli", "pedagang") else "pembeli"
     state = secrets.token_urlsafe(24)
-    session["oauth_state"] = state
+    session["oauth_google_state"] = state
+    session.modified = True
 
     params = urlencode({
         "client_id": client_id,
@@ -393,9 +434,10 @@ def google_login():
 
 @auth_bp.route("/google/callback")
 def google_callback():
-    expected_state = session.pop("oauth_state", None)
-    returned_state = request.args.get("state")
-    if not expected_state or not returned_state or not secrets.compare_digest(expected_state, returned_state):
+    if request.args.get("error"):
+        return redirect(url_for("auth.login_view", error="google_auth_denied"))
+
+    if not _consume_oauth_state("google"):
         return redirect(url_for("auth.login_view", error="oauth_state_invalid"))
 
     code = request.args.get("code")
@@ -418,10 +460,17 @@ def google_callback():
             timeout=10,
         )
         token_data = token_res.json()
-    except Exception:
+    except (requests.RequestException, ValueError):
+        current_app.logger.exception("Google token request failed")
         return redirect(url_for("auth.login_view", error="google_token_failed"))
 
-    if "access_token" not in token_data:
+    if not isinstance(token_data, dict) or not token_data.get("access_token"):
+        error_code = token_data.get("error", "invalid_response") if isinstance(token_data, dict) else "invalid_response"
+        current_app.logger.warning(
+            "Google token exchange rejected (status=%s, error=%s)",
+            token_res.status_code,
+            error_code,
+        )
         return redirect(url_for("auth.login_view", error="google_token_failed"))
 
     try:
@@ -430,18 +479,31 @@ def google_callback():
             headers={"Authorization": f"Bearer {token_data['access_token']}"},
             timeout=10,
         )
+        profile_res.raise_for_status()
         google_user = profile_res.json()
-    except Exception:
+    except (requests.RequestException, ValueError):
+        current_app.logger.exception("Google profile request failed")
         return redirect(url_for("auth.login_view", error="google_profile_failed"))
 
-    google_email = (google_user.get("email") or "").strip().lower()
+    if not isinstance(google_user, dict):
+        current_app.logger.warning("Google profile response was not a JSON object")
+        return redirect(url_for("auth.login_view", error="google_profile_failed"))
+
+    email_value = google_user.get("email")
+    google_email = email_value.strip().lower() if isinstance(email_value, str) else ""
     if not google_email:
         return redirect(url_for("auth.login_view", error="google_email_missing"))
 
-    google_name = google_user.get("name") or google_email.split("@")[0]
-    default_role = session.pop("oauth_role", "pembeli")
+    name_value = google_user.get("name")
+    google_name = name_value if isinstance(name_value, str) and name_value else google_email.split("@")[0]
+    default_role = session.pop("oauth_google_role", "pembeli")
 
-    user = User.query.filter_by(email=google_email).first()
+    try:
+        user = User.query.filter_by(email=google_email).first()
+    except SQLAlchemyError:
+        current_app.logger.exception("Google user lookup failed")
+        return redirect(url_for("auth.login_view", error="google_user_lookup_failed"))
+
     if not user:
         user = User(
             name=google_name,
@@ -458,8 +520,9 @@ def google_callback():
         try:
             db.session.add(user)
             db.session.commit()
-        except Exception:
+        except SQLAlchemyError:
             db.session.rollback()
+            current_app.logger.exception("Google user save failed")
             return redirect(url_for("auth.login_view", error="db_save_failed"))
 
     return create_user_session_redirect(user, google_name)
@@ -470,16 +533,21 @@ def google_callback():
 # ==========================================
 @auth_bp.route("/facebook/login")
 def facebook_login():
-    client_id, _ = get_fb_credentials()
+    client_id, client_secret = get_fb_credentials()
     redirect_uri = get_fb_redirect_uri()
 
-    if not client_id:
+    if not client_id or not client_secret:
         return redirect(url_for("auth.login_view", error="facebook_config_missing"))
 
+    host_fix = _redirect_if_loopback_mismatch(redirect_uri)
+    if host_fix:
+        return host_fix
+
     requested_role = request.args.get("role", "pembeli")
-    session["oauth_role"] = requested_role if requested_role in ("pembeli", "pedagang") else "pembeli"
+    session["oauth_facebook_role"] = requested_role if requested_role in ("pembeli", "pedagang") else "pembeli"
     state = secrets.token_urlsafe(24)
-    session["oauth_state"] = state
+    session["oauth_facebook_state"] = state
+    session.modified = True
 
     params = urlencode({
         "client_id": client_id,
@@ -492,9 +560,10 @@ def facebook_login():
 
 @auth_bp.route("/facebook/callback")
 def facebook_callback():
-    expected_state = session.pop("oauth_state", None)
-    returned_state = request.args.get("state")
-    if not expected_state or not returned_state or not secrets.compare_digest(expected_state, returned_state):
+    if request.args.get("error"):
+        return redirect(url_for("auth.login_view", error="facebook_auth_denied"))
+
+    if not _consume_oauth_state("facebook"):
         return redirect(url_for("auth.login_view", error="oauth_state_invalid"))
 
     code = request.args.get("code")
@@ -516,11 +585,20 @@ def facebook_callback():
             timeout=10,
         )
         token_data = token_res.json()
-    except Exception:
+    except Exception as exc:
+        print(f"❌ FACEBOOK TOKEN REQUEST EXCEPTION: {exc}")
         return redirect(url_for("auth.login_view", error="facebook_token_failed"))
 
     if "access_token" not in token_data:
-        return redirect(url_for("auth.login_view", error="facebook_token_failed"))
+        fb_err = token_data.get("error") if isinstance(token_data, dict) else token_data
+        fb_msg = str(fb_err.get("message", "") if isinstance(fb_err, dict) else fb_err)
+        print(f"❌ FACEBOOK TOKEN FAILED (redirect_uri={redirect_uri}): {fb_err}")
+        err_code = "facebook_token_failed"
+        if "client secret" in fb_msg.lower():
+            err_code = "facebook_invalid_secret"
+        elif "redirect_uri" in fb_msg.lower():
+            err_code = "facebook_redirect_mismatch"
+        return redirect(url_for("auth.login_view", error=err_code))
 
     try:
         profile_res = requests.get(
@@ -541,7 +619,7 @@ def facebook_callback():
 
     fb_name = fb_user.get("name") or f"User_{str(fb_id)[:6]}"
     fb_email = (fb_user.get("email") or f"fb_{fb_id}@facebook.local").strip().lower()
-    default_role = session.pop("oauth_role", "pembeli")
+    default_role = session.pop("oauth_facebook_role", "pembeli")
 
     user = User.query.filter_by(email=fb_email).first()
     if not user:

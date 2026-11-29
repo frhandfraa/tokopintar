@@ -1,6 +1,9 @@
 import os
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import create_app, db
 from app.models import Interaction, Product, PromoCode, User
@@ -285,6 +288,169 @@ class TokoPintarApiTests(unittest.TestCase):
 
         res_404 = self.client.get("/halaman-tidak-ada")
         self.assertEqual(res_404.status_code, 404)
+
+    def test_facebook_oauth_uses_fb_app_id_env(self):
+        old_id = os.environ.get("FB_APP_ID")
+        old_secret = os.environ.get("FB_APP_SECRET")
+        old_uri = os.environ.get("FB_REDIRECT_URI")
+        try:
+            os.environ["FB_APP_ID"] = "1234567890"
+            os.environ["FB_APP_SECRET"] = "secret123"
+            os.environ["FB_REDIRECT_URI"] = "http://localhost:5000/api/auth/facebook/callback"
+
+            # Loopback host mismatch (127.0.0.1 -> localhost) normalizes host first
+            res_host = self.client.get(
+                "/api/auth/facebook/login?role=pembeli",
+                base_url="http://127.0.0.1:5000",
+            )
+            self.assertEqual(res_host.status_code, 302)
+            self.assertEqual(
+                res_host.headers["Location"],
+                "http://localhost:5000/api/auth/facebook/login?role=pembeli",
+            )
+
+            # Matching host sets oauth_state and redirects to Facebook with state
+            res = self.client.get(
+                "/api/auth/facebook/login?role=pembeli",
+                base_url="http://localhost:5000",
+            )
+            self.assertEqual(res.status_code, 302)
+            self.assertIn("facebook.com", res.headers["Location"])
+            self.assertIn("client_id=1234567890", res.headers["Location"])
+            self.assertIn("state=", res.headers["Location"])
+        finally:
+            for k, v in [("FB_APP_ID", old_id), ("FB_APP_SECRET", old_secret), ("FB_REDIRECT_URI", old_uri)]:
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+    def test_google_callback_rejects_malformed_profile_without_500(self):
+        with self.client.session_transaction() as sess:
+            sess["oauth_google_state"] = "test-state"
+
+        token_response = Mock()
+        token_response.json.return_value = {"access_token": "test-access-token"}
+        profile_response = Mock()
+        profile_response.json.return_value = []
+
+        with patch("app.routes.auth.get_google_credentials", return_value=("client-id", "client-secret")):
+            with patch("app.routes.auth.get_google_redirect_uri", return_value="http://localhost:5000/api/auth/google/callback"):
+                with patch("app.routes.auth.requests.post", return_value=token_response):
+                    with patch("app.routes.auth.requests.get", return_value=profile_response):
+                        response = self.client.get(
+                            "/api/auth/google/callback?code=test-code&state=test-state&iss=https://accounts.google.com",
+                            base_url="http://localhost:5000",
+                        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("error=google_profile_failed", response.headers["Location"])
+
+    def test_google_callback_completes_with_valid_provider_responses(self):
+        with self.client.session_transaction() as sess:
+            sess["oauth_google_state"] = "test-state"
+            sess["oauth_google_role"] = "pembeli"
+
+        token_response = Mock()
+        token_response.json.return_value = {"access_token": "test-access-token"}
+        profile_response = Mock()
+        profile_response.json.return_value = {
+            "email": "google-user@test.com",
+            "name": "Google User",
+            "picture": "https://example.test/avatar.png",
+        }
+
+        with patch("app.routes.auth.get_google_credentials", return_value=("client-id", "client-secret")):
+            with patch("app.routes.auth.get_google_redirect_uri", return_value="http://localhost:5000/api/auth/google/callback"):
+                with patch("app.routes.auth.requests.post", return_value=token_response):
+                    with patch("app.routes.auth.requests.get", return_value=profile_response):
+                        response = self.client.get(
+                            "/api/auth/google/callback?code=test-code&state=test-state&iss=https://accounts.google.com",
+                            base_url="http://localhost:5000",
+                        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/api/products/view?oauth=success", response.headers["Location"])
+        with self.app.app_context():
+            user = User.query.filter_by(email="google-user@test.com").first()
+            self.assertIsNotNone(user)
+
+    def test_google_and_facebook_oauth_states_are_independent(self):
+        with patch("app.routes.auth.get_google_credentials", return_value=("client-id", "client-secret")):
+            with patch("app.routes.auth.get_google_redirect_uri", return_value="http://localhost:5000/api/auth/google/callback"):
+                google_login = self.client.get("/api/auth/google/login", base_url="http://localhost:5000")
+        self.assertEqual(google_login.status_code, 302)
+        with self.client.session_transaction() as sess:
+            google_state = sess["oauth_google_state"]
+
+        with patch("app.routes.auth.get_fb_credentials", return_value=("fb-client-id", "fb-client-secret")):
+            with patch("app.routes.auth.get_fb_redirect_uri", return_value="http://localhost:5000/api/auth/facebook/callback"):
+                facebook_login = self.client.get("/api/auth/facebook/login", base_url="http://localhost:5000")
+        self.assertEqual(facebook_login.status_code, 302)
+        with self.client.session_transaction() as sess:
+            facebook_state = sess["oauth_facebook_state"]
+            self.assertTrue(facebook_state)
+            self.assertEqual(sess["oauth_google_state"], google_state)
+
+        token_response = Mock()
+        token_response.json.return_value = {"access_token": "test-access-token"}
+        profile_response = Mock()
+        profile_response.json.return_value = {
+            "email": "concurrent-google@test.com",
+            "name": "Google User",
+        }
+        with patch("app.routes.auth.get_google_credentials", return_value=("client-id", "client-secret")):
+            with patch("app.routes.auth.get_google_redirect_uri", return_value="http://localhost:5000/api/auth/google/callback"):
+                with patch("app.routes.auth.requests.post", return_value=token_response):
+                    with patch("app.routes.auth.requests.get", return_value=profile_response):
+                        google_callback = self.client.get(
+                            f"/api/auth/google/callback?code=test-code&state={google_state}",
+                            base_url="http://localhost:5000",
+                        )
+
+        self.assertEqual(google_callback.status_code, 302)
+        self.assertIn("/api/products/view?oauth=success", google_callback.headers["Location"])
+
+    def test_google_state_mismatch_does_not_consume_valid_state(self):
+        with self.client.session_transaction() as sess:
+            sess["oauth_google_state"] = "valid-state"
+
+        response = self.client.get(
+            "/api/auth/google/callback?code=test-code&state=wrong-state",
+            base_url="http://localhost:5000",
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("error=oauth_state_invalid", response.headers["Location"])
+        with self.client.session_transaction() as sess:
+            self.assertEqual(sess["oauth_google_state"], "valid-state")
+
+    def test_google_callback_handles_database_lookup_failure(self):
+        with self.client.session_transaction() as sess:
+            sess["oauth_google_state"] = "test-state"
+
+        token_response = Mock()
+        token_response.json.return_value = {"access_token": "test-access-token"}
+        profile_response = Mock()
+        profile_response.json.return_value = {
+            "email": "google-user@test.com",
+            "name": "Google User",
+        }
+
+        with patch("app.routes.auth.get_google_credentials", return_value=("client-id", "client-secret")):
+            with patch("app.routes.auth.get_google_redirect_uri", return_value="http://localhost:5000/api/auth/google/callback"):
+                with patch("app.routes.auth.requests.post", return_value=token_response):
+                    with patch("app.routes.auth.requests.get", return_value=profile_response):
+                        with self.app.app_context():
+                            session = db.session()
+                            with patch.object(session, "execute", side_effect=SQLAlchemyError("database unavailable")):
+                                response = self.client.get(
+                                    "/api/auth/google/callback?code=test-code&state=test-state&iss=https://accounts.google.com",
+                                    base_url="http://localhost:5000",
+                                )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("error=google_user_lookup_failed", response.headers["Location"])
 
 
 if __name__ == "__main__":
