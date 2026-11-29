@@ -1,26 +1,36 @@
-import pandas as pd
-from sqlalchemy import create_engine
-from ai_service.recommender import ContentBasedRecommender
 import os
 from dotenv import load_dotenv
+from ai_service.app import _load_products_dataframe, DEFAULT_MODEL_PATH
+from ai_service.recommender import ContentBasedRecommender
 
 load_dotenv()
 
-engine = create_engine(os.getenv("DATABASE_URL"))
-df = pd.read_sql("SELECT id, name, category, description FROM products", engine)
 
-print(f"📊 Total produk di database: {len(df)}")
+def train():
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        print("❌ DATABASE_URL belum dikonfigurasi di .env")
+        return
 
-if len(df) == 0:
-    print("❌ Tabel products kosong. Pastikan Anda sudah menjalankan 'python -m scripts.preprocess_data'")
-else:
+    df = _load_products_dataframe(db_url)
+    print(f"📊 Total produk di database: {len(df)}")
+
+    if df.empty:
+        print("❌ Tabel products kosong. Jalankan 'python -m scripts.seed_db' atau 'python -m scripts.preprocess_data'.")
+        return
+
     print(f"Contoh data: {df.iloc[0]['name']} | {df.iloc[0]['category']}")
-    
     rec = ContentBasedRecommender()
     rec.fit(df)
-    rec.save("ai_service/model.pkl")
+    target = os.getenv("AI_MODEL_PATH", DEFAULT_MODEL_PATH)
+    rec.save(target)
+    print(f"✅ Model disimpan ke {target}")
 
-    print("\n🔍 Contoh rekomendasi untuk produk ID pertama:")
     first_id = int(df.iloc[0]["id"])
+    print("\n🔍 Contoh rekomendasi untuk produk ID pertama:")
     for r in rec.recommend(first_id, top_n=5):
         print(f"  → Produk {r['product_id']} (skor kemiripan: {r['score']:.3f})")
+
+
+if __name__ == "__main__":
+    train()

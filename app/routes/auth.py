@@ -1,22 +1,25 @@
 import os
+import re
 import secrets
 import smtplib
-import requests
 from datetime import datetime, timedelta
-from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 from urllib.parse import urlencode
+
+import bcrypt
+import requests
 from dotenv import load_dotenv
-from flask import Blueprint, redirect, url_for, session, request, render_template, jsonify, current_app
-from flask_jwt_extended import create_access_token
-from werkzeug.security import generate_password_hash, check_password_hash
+from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
+from flask_jwt_extended import create_access_token, get_jwt_identity, jwt_required
 
 from app import db
 from app.models import User
 
-load_dotenv(override=True)
+load_dotenv()
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
+EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 # ==========================================
@@ -69,10 +72,10 @@ def send_otp_email(recipient_email, recipient_name, otp_code):
     mail_user = os.getenv("MAIL_USERNAME") or os.getenv("SMTP_EMAIL")
     mail_pass = os.getenv("MAIL_PASSWORD") or os.getenv("SMTP_PASSWORD")
 
-    print(f"📧 [OTP REGISTER] Email: {recipient_email} | Kode OTP: {otp_code}")
+    if current_app.debug or current_app.testing:
+        current_app.logger.info(f"[OTP REGISTER] Email: {recipient_email}")
 
     if not mail_user or not mail_pass:
-        print("⚠️ MAIL_USERNAME / MAIL_PASSWORD belum diisi di .env. Email asli tidak terkirim.")
         return False
 
     msg = MIMEMultipart("alternative")
@@ -98,31 +101,33 @@ def send_otp_email(recipient_email, recipient_name, otp_code):
             server.starttls()
             server.login(mail_user, mail_pass)
             server.sendmail(mail_user, recipient_email, msg.as_string())
-        print(f"✅ Email OTP berhasil dikirim ke {recipient_email}")
         return True
-    except Exception as e:
-        print(f"❌ Gagal mengirim email OTP: {e}")
+    except Exception as exc:
+        current_app.logger.warning(f"Gagal mengirim email OTP: {exc}")
         return False
 
 
 def create_user_session_redirect(user, fallback_name):
-    """Helper terpadu untuk membuat JWT dan mengarahkan ke halaman produk."""
-    jwt_token = create_access_token(identity=str(user.id))
-    display_name = getattr(user, "username", None) or getattr(user, "name", fallback_name)
-    user_role = getattr(user, "role", "pembeli") or "pembeli"
+    """Set server session securely without exposing JWT in URL query parameters."""
+    display_name = user.name or fallback_name
+    user_role = user.role or "pembeli"
 
     session.clear()
     session["user_id"] = user.id
     session["user_name"] = display_name
     session["role"] = user_role
+    session["oauth_exchange_ready"] = True
 
-    params = urlencode({
-        "token": jwt_token,
-        "user_id": user.id,
-        "user_name": display_name,
-        "user_role": user_role,
-    })
-    return redirect(f"/api/products/view?{params}")
+    if user_role in ("admin", "pedagang"):
+        return redirect("/api/admin/dashboard?oauth=success")
+    return redirect("/api/products/view?oauth=success")
+
+
+def _wants_json():
+    return request.is_json or (
+        request.accept_mimetypes.best == "application/json"
+        and not request.form
+    )
 
 
 # ==========================================
@@ -143,90 +148,81 @@ def verify_otp_view():
     pending = session.get("pending_register")
     if not pending:
         return redirect(url_for("auth.register_view"))
-    return f"""
-    <!DOCTYPE html>
-    <html lang="id">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>Verifikasi OTP - TokoPintar</title>
-        <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    </head>
-    <body class="bg-light d-flex align-items-center justify-content-center" style="min-height: 100vh;">
-        <div class="card shadow-sm p-4" style="max-width: 420px; width: 100%;">
-            <h4 class="fw-bold text-success mb-2">Verifikasi Email</h4>
-            <p class="text-muted small">Kami telah mengirimkan kode 6 digit ke <strong>{pending['email']}</strong>.</p>
-            <div id="otp-alert" class="alert alert-danger d-none py-2 small"></div>
-            <div id="otp-success" class="alert alert-success d-none py-2 small"></div>
-            <form id="otpForm" action="/api/auth/verify-otp" method="POST">
-                <div class="mb-3">
-                    <label class="form-label fw-semibold">Kode OTP (6 Digit)</label>
-                    <input type="text" name="otp" id="otpInput" maxlength="6" pattern="[0-9]{{6}}" class="form-control form-control-lg text-center fw-bold" placeholder="000000" required autofocus>
-                </div>
-                <button type="submit" class="btn btn-success w-100 fw-bold">Verifikasi & Buat Akun</button>
-            </form>
-            <div class="text-center mt-3">
-                <a href="/api/auth/resend-otp" class="small text-decoration-none text-success fw-semibold">Kirim ulang kode OTP</a>
-            </div>
-        </div>
-        <script>
-            const params = new URLSearchParams(window.location.search);
-            const err = params.get('error');
-            if (err) {{
-                const box = document.getElementById('otp-alert');
-                box.classList.remove('d-none');
-                box.innerText = err === 'expired' ? 'Kode OTP sudah kedaluwarsa. Silakan kirim ulang.' : 'Kode OTP salah. Silakan cek kembali email Anda.';
-            }}
-            if (params.get('resent')) {{
-                const okBox = document.getElementById('otp-success');
-                okBox.classList.remove('d-none');
-                okBox.innerText = 'Kode OTP baru telah dikirim ke email Anda.';
-            }}
-        </script>
-    </body>
-    </html>
-    """
+    return render_template(
+        "verify_otp.html",
+        pending_email=pending["email"],
+        error=request.args.get("error"),
+        resent=request.args.get("resent"),
+    )
 
 
 # ==========================================
-# MANUAL LOGIN & REGISTER DENGAN OTP EMAIL
+# MANUAL LOGIN, PROFILE ME, & SESSION TOKEN
 # ==========================================
 @auth_bp.route("/login", methods=["POST"])
 def login():
-    data = request.get_json(silent=True) or request.form
-    email = data.get("email")
-    password = data.get("password")
+    data = request.get_json(silent=True) or request.form or {}
+    email = (data.get("email") or "").strip().lower()
+    password = data.get("password") or ""
+
+    if not email or not password:
+        if _wants_json():
+            return jsonify({"error": "Email dan password wajib diisi"}), 400
+        return redirect(url_for("auth.login_view", error="missing_credentials"))
 
     user = User.query.filter_by(email=email).first()
-    pw_field = getattr(user, "password_hash", None) or getattr(user, "password", None)
-
-    if not user or not pw_field or not check_password_hash(pw_field, password):
-        if request.is_json:
+    if not user or not user.check_password(password):
+        if _wants_json():
             return jsonify({"error": "Email atau password salah"}), 401
         return redirect(url_for("auth.login_view", error="invalid_credentials"))
 
     access_token = create_access_token(identity=str(user.id))
-    display_name = getattr(user, "username", None) or getattr(user, "name", user.email)
-    user_role = getattr(user, "role", "pembeli") or "pembeli"
+    session["user_id"] = user.id
+    session["user_name"] = user.name
+    session["role"] = user.role or "pembeli"
 
-    if request.is_json:
+    if _wants_json():
         return jsonify({
             "message": "Login berhasil",
             "access_token": access_token,
-            "user": {
-                "id": user.id,
-                "name": display_name,
-                "email": user.email,
-                "role": user_role,
-            },
+            "user": user.to_dict(),
         }), 200
 
     return create_user_session_redirect(user, user.email)
 
 
+@auth_bp.route("/me", methods=["GET"])
+@jwt_required()
+def get_me():
+    user_id = int(get_jwt_identity())
+    user = User.query.get(user_id)
+    if not user:
+        return jsonify({"error": "Pengguna tidak ditemukan"}), 404
+    return jsonify({"user": user.to_dict()}), 200
+
+
+@auth_bp.route("/session-token", methods=["POST"])
+def exchange_session_token():
+    """Exchange a verified Flask session (from OAuth/OTP redirect) for a JWT."""
+    user_id = session.get("user_id")
+    if not user_id or not session.pop("oauth_exchange_ready", False):
+        return jsonify({"error": "Tidak ada sesi login tertunda"}), 401
+
+    user = User.query.get(int(user_id))
+    if not user:
+        session.clear()
+        return jsonify({"error": "Pengguna tidak ditemukan"}), 404
+
+    access_token = create_access_token(identity=str(user.id))
+    return jsonify({
+        "access_token": access_token,
+        "user": user.to_dict(),
+    }), 200
+
+
 @auth_bp.route("/register", methods=["POST"])
 def register():
-    data = request.get_json(silent=True) or request.form
+    data = request.get_json(silent=True) or request.form or {}
     username = (data.get("username") or data.get("name") or "").strip()
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
@@ -235,30 +231,42 @@ def register():
         role = "pembeli"
 
     if not username or not email or not password:
-        if request.is_json:
+        if _wants_json():
             return jsonify({"error": "Semua kolom wajib diisi"}), 400
         return redirect(url_for("auth.register_view", error="missing_fields"))
 
+    if not EMAIL_REGEX.match(email):
+        if _wants_json():
+            return jsonify({"error": "Format email tidak valid"}), 400
+        return redirect(url_for("auth.register_view", error="invalid_email"))
+
+    if len(password) < 6:
+        if _wants_json():
+            return jsonify({"error": "Password minimal 6 karakter"}), 400
+        return redirect(url_for("auth.register_view", error="weak_password"))
+
     if User.query.filter_by(email=email).first():
-        if request.is_json:
+        if _wants_json():
             return jsonify({"error": "Email sudah terdaftar"}), 400
         return redirect(url_for("auth.register_view", error="email_exists"))
 
     otp_code = f"{secrets.randbelow(900000) + 100000}"
     expires_at = (datetime.utcnow() + timedelta(minutes=5)).isoformat()
+    pw_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
 
     session["pending_register"] = {
         "username": username,
         "email": email,
-        "password_hash": generate_password_hash(password),
+        "password_hash": pw_hash,
         "role": role,
         "otp": otp_code,
+        "attempts": 0,
         "expires_at": expires_at,
     }
 
     sent = send_otp_email(email, username, otp_code)
 
-    if request.is_json:
+    if _wants_json():
         return jsonify({
             "message": "Kode OTP telah dikirim ke email Anda. Mengalihkan ke halaman verifikasi...",
             "requires_otp": True,
@@ -273,57 +281,76 @@ def register():
 def resend_otp():
     pending = session.get("pending_register")
     if not pending:
+        if _wants_json():
+            return jsonify({"error": "Sesi pendaftaran tidak ditemukan"}), 400
         return redirect(url_for("auth.register_view"))
 
     new_otp = f"{secrets.randbelow(900000) + 100000}"
     pending["otp"] = new_otp
+    pending["attempts"] = 0
     pending["expires_at"] = (datetime.utcnow() + timedelta(minutes=5)).isoformat()
     session["pending_register"] = pending
 
     send_otp_email(pending["email"], pending["username"], new_otp)
-    if request.is_json:
+    if _wants_json():
         return jsonify({"message": "Kode OTP baru telah dikirim"}), 200
     return redirect(url_for("auth.verify_otp_view", resent=1))
 
 
 @auth_bp.route("/verify-otp", methods=["POST"])
 def verify_otp():
-    data = request.get_json(silent=True) or request.form
+    data = request.get_json(silent=True) or request.form or {}
     input_otp = (data.get("otp") or "").strip()
     pending = session.get("pending_register")
 
     if not pending:
-        if request.is_json:
+        if _wants_json():
             return jsonify({"error": "Sesi pendaftaran tidak ditemukan"}), 400
         return redirect(url_for("auth.register_view"))
 
     if datetime.utcnow() > datetime.fromisoformat(pending["expires_at"]):
-        if request.is_json:
+        if _wants_json():
             return jsonify({"error": "Kode OTP kedaluwarsa"}), 400
         return redirect(url_for("auth.verify_otp_view", error="expired"))
 
-    if input_otp != pending["otp"]:
-        if request.is_json:
+    if pending.get("attempts", 0) >= 5:
+        if _wants_json():
+            return jsonify({"error": "Terlalu banyak percobaan salah. Silakan kirim ulang OTP."}), 429
+        return redirect(url_for("auth.verify_otp_view", error="too_many_attempts"))
+
+    if not secrets.compare_digest(input_otp, pending["otp"]):
+        pending["attempts"] = pending.get("attempts", 0) + 1
+        session["pending_register"] = pending
+        if _wants_json():
             return jsonify({"error": "Kode OTP salah"}), 400
         return redirect(url_for("auth.verify_otp_view", error="invalid_otp"))
 
-    new_user = User(email=pending["email"])
-    if hasattr(new_user, "username"):
-        new_user.username = pending["username"]
-    elif hasattr(new_user, "name"):
-        new_user.name = pending["username"]
+    if User.query.filter_by(email=pending["email"]).first():
+        session.pop("pending_register", None)
+        if _wants_json():
+            return jsonify({"error": "Email sudah terdaftar"}), 400
+        return redirect(url_for("auth.login_view"))
 
-    if hasattr(new_user, "password_hash"):
-        new_user.password_hash = pending["password_hash"]
-    elif hasattr(new_user, "password"):
-        new_user.password = pending["password_hash"]
-
-    if hasattr(new_user, "role"):
-        new_user.role = pending.get("role", "pembeli")
+    new_user = User(
+        name=pending["username"],
+        email=pending["email"],
+        password_hash=pending["password_hash"],
+        role=pending.get("role", "pembeli"),
+        auth_provider="local",
+        has_local_password=True,
+    )
 
     db.session.add(new_user)
     db.session.commit()
     session.pop("pending_register", None)
+
+    if _wants_json():
+        access_token = create_access_token(identity=str(new_user.id))
+        return jsonify({
+            "message": "Akun berhasil diverifikasi dan dibuat!",
+            "access_token": access_token,
+            "user": new_user.to_dict(),
+        }), 201
 
     return create_user_session_redirect(new_user, pending["username"])
 
@@ -331,6 +358,8 @@ def verify_otp():
 @auth_bp.route("/logout", methods=["GET", "POST"])
 def logout():
     session.clear()
+    if _wants_json():
+        return jsonify({"message": "Logout berhasil"}), 200
     return redirect(url_for("auth.login_view"))
 
 
@@ -343,11 +372,12 @@ def google_login():
     redirect_uri = get_google_redirect_uri()
 
     if not client_id:
-        print("❌ ERROR: GOOGLE_CLIENT_ID kosong/tidak terbaca dari .env")
         return redirect(url_for("auth.login_view", error="google_config_missing"))
 
     requested_role = request.args.get("role", "pembeli")
     session["oauth_role"] = requested_role if requested_role in ("pembeli", "pedagang") else "pembeli"
+    state = secrets.token_urlsafe(24)
+    session["oauth_state"] = state
 
     params = urlencode({
         "client_id": client_id,
@@ -356,47 +386,55 @@ def google_login():
         "scope": "openid email profile",
         "access_type": "offline",
         "prompt": "select_account",
+        "state": state,
     })
     return redirect(f"https://accounts.google.com/o/oauth2/v2/auth?{params}")
 
 
 @auth_bp.route("/google/callback")
 def google_callback():
+    expected_state = session.pop("oauth_state", None)
+    returned_state = request.args.get("state")
+    if not expected_state or not returned_state or not secrets.compare_digest(expected_state, returned_state):
+        return redirect(url_for("auth.login_view", error="oauth_state_invalid"))
+
     code = request.args.get("code")
     if not code:
-        print("❌ Google Callback Error:", request.args.to_dict())
         return redirect(url_for("auth.login_view", error="google_auth_denied"))
 
     client_id, client_secret = get_google_credentials()
     redirect_uri = get_google_redirect_uri()
 
-    token_res = requests.post(
-        "https://oauth2.googleapis.com/token",
-        data={
-            "code": code,
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "redirect_uri": redirect_uri,
-            "grant_type": "authorization_code",
-        },
-        timeout=10,
-    )
-    token_data = token_res.json()
-
-    if "access_token" not in token_data:
-        print("❌ GOOGLE TOKEN FAILED:", token_data)
-        print("   -> Redirect URI yang dikirim:", redirect_uri)
+    try:
+        token_res = requests.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            },
+            timeout=10,
+        )
+        token_data = token_res.json()
+    except Exception:
         return redirect(url_for("auth.login_view", error="google_token_failed"))
 
-    profile_res = requests.get(
-        "https://www.googleapis.com/oauth2/v3/userinfo",
-        headers={"Authorization": f"Bearer {token_data['access_token']}"},
-        timeout=10,
-    )
-    google_user = profile_res.json()
-    print("✅ DATA USER GOOGLE:", google_user)
+    if "access_token" not in token_data:
+        return redirect(url_for("auth.login_view", error="google_token_failed"))
 
-    google_email = google_user.get("email")
+    try:
+        profile_res = requests.get(
+            "https://www.googleapis.com/oauth2/v3/userinfo",
+            headers={"Authorization": f"Bearer {token_data['access_token']}"},
+            timeout=10,
+        )
+        google_user = profile_res.json()
+    except Exception:
+        return redirect(url_for("auth.login_view", error="google_profile_failed"))
+
+    google_email = (google_user.get("email") or "").strip().lower()
     if not google_email:
         return redirect(url_for("auth.login_view", error="google_email_missing"))
 
@@ -405,29 +443,23 @@ def google_callback():
 
     user = User.query.filter_by(email=google_email).first()
     if not user:
-        dummy_pw = generate_password_hash(secrets.token_hex(24))
-        user = User(email=google_email)
-
-        if hasattr(user, "username"):
-            user.username = google_name
-        elif hasattr(user, "name"):
-            user.name = google_name
-
-        if hasattr(user, "password_hash"):
-            user.password_hash = dummy_pw
-        elif hasattr(user, "password"):
-            user.password = dummy_pw
-
-        if hasattr(user, "role"):
-            user.role = default_role
+        user = User(
+            name=google_name,
+            email=google_email,
+            role=default_role,
+            avatar_url=google_user.get("picture"),
+            auth_provider="google",
+            has_local_password=False,
+        )
+        user.password_hash = bcrypt.hashpw(
+            secrets.token_bytes(32), bcrypt.gensalt()
+        ).decode("utf-8")
 
         try:
             db.session.add(user)
             db.session.commit()
-            print(f"✅ User Google baru disimpan ke DB: ID={user.id}, Email={user.email}, Role={default_role}")
-        except Exception as e:
+        except Exception:
             db.session.rollback()
-            print("❌ DB COMMIT ERROR (Google):", e)
             return redirect(url_for("auth.login_view", error="db_save_failed"))
 
     return create_user_session_redirect(user, google_name)
@@ -442,92 +474,93 @@ def facebook_login():
     redirect_uri = get_fb_redirect_uri()
 
     if not client_id:
-        print("❌ ERROR: FACEBOOK_CLIENT_ID kosong/tidak terbaca dari .env")
         return redirect(url_for("auth.login_view", error="facebook_config_missing"))
 
     requested_role = request.args.get("role", "pembeli")
     session["oauth_role"] = requested_role if requested_role in ("pembeli", "pedagang") else "pembeli"
+    state = secrets.token_urlsafe(24)
+    session["oauth_state"] = state
 
-    fb_auth_url = (
-        f"https://www.facebook.com/v19.0/dialog/oauth"
-        f"?client_id={client_id}"
-        f"&redirect_uri={redirect_uri}"
-        f"&scope=email,public_profile"
-    )
-    return redirect(fb_auth_url)
+    params = urlencode({
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "scope": "email,public_profile",
+        "state": state,
+    })
+    return redirect(f"https://www.facebook.com/v19.0/dialog/oauth?{params}")
 
 
 @auth_bp.route("/facebook/callback")
 def facebook_callback():
+    expected_state = session.pop("oauth_state", None)
+    returned_state = request.args.get("state")
+    if not expected_state or not returned_state or not secrets.compare_digest(expected_state, returned_state):
+        return redirect(url_for("auth.login_view", error="oauth_state_invalid"))
+
     code = request.args.get("code")
     if not code:
-        print("❌ Facebook Callback Error:", request.args.to_dict())
         return redirect(url_for("auth.login_view", error="facebook_auth_denied"))
 
     client_id, client_secret = get_fb_credentials()
     redirect_uri = get_fb_redirect_uri()
 
-    token_res = requests.get(
-        "https://graph.facebook.com/v19.0/oauth/access_token",
-        params={
-            "client_id": client_id,
-            "client_secret": client_secret,
-            "redirect_uri": redirect_uri,
-            "code": code,
-        },
-        timeout=10,
-    )
-    token_data = token_res.json()
-
-    if "access_token" not in token_data:
-        print("❌ FACEBOOK TOKEN FAILED:", token_data)
-        print("   -> Redirect URI yang dikirim:", redirect_uri)
+    try:
+        token_res = requests.get(
+            "https://graph.facebook.com/v19.0/oauth/access_token",
+            params={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "redirect_uri": redirect_uri,
+                "code": code,
+            },
+            timeout=10,
+        )
+        token_data = token_res.json()
+    except Exception:
         return redirect(url_for("auth.login_view", error="facebook_token_failed"))
 
-    profile_res = requests.get(
-        "https://graph.facebook.com/v19.0/me",
-        params={
-            "fields": "id,name,email",
-            "access_token": token_data["access_token"],
-        },
-        timeout=10,
-    )
-    fb_user = profile_res.json()
-    print("✅ DATA USER FACEBOOK:", fb_user)
+    if "access_token" not in token_data:
+        return redirect(url_for("auth.login_view", error="facebook_token_failed"))
+
+    try:
+        profile_res = requests.get(
+            "https://graph.facebook.com/v19.0/me",
+            params={
+                "fields": "id,name,email",
+                "access_token": token_data["access_token"],
+            },
+            timeout=10,
+        )
+        fb_user = profile_res.json()
+    except Exception:
+        return redirect(url_for("auth.login_view", error="facebook_profile_failed"))
 
     fb_id = fb_user.get("id")
     if not fb_id:
         return redirect(url_for("auth.login_view", error="facebook_profile_failed"))
 
-    fb_name = fb_user.get("name") or f"User_{fb_id[:6]}"
-    fb_email = fb_user.get("email") or f"fb_{fb_id}@facebook.local"
+    fb_name = fb_user.get("name") or f"User_{str(fb_id)[:6]}"
+    fb_email = (fb_user.get("email") or f"fb_{fb_id}@facebook.local").strip().lower()
     default_role = session.pop("oauth_role", "pembeli")
 
     user = User.query.filter_by(email=fb_email).first()
     if not user:
-        dummy_pw = generate_password_hash(secrets.token_hex(24))
-        user = User(email=fb_email)
-
-        if hasattr(user, "username"):
-            user.username = fb_name
-        elif hasattr(user, "name"):
-            user.name = fb_name
-
-        if hasattr(user, "password_hash"):
-            user.password_hash = dummy_pw
-        elif hasattr(user, "password"):
-            user.password = dummy_pw
-
-        if hasattr(user, "role"):
-            user.role = default_role
+        user = User(
+            name=fb_name,
+            email=fb_email,
+            role=default_role,
+            auth_provider="facebook",
+            has_local_password=False,
+        )
+        user.password_hash = bcrypt.hashpw(
+            secrets.token_bytes(32), bcrypt.gensalt()
+        ).decode("utf-8")
 
         try:
             db.session.add(user)
             db.session.commit()
-            print(f"✅ User Facebook baru disimpan ke DB: ID={user.id}, Email={user.email}")
-        except Exception as e:
+        except Exception:
             db.session.rollback()
-            print("❌ DB COMMIT ERROR:", e)
             return redirect(url_for("auth.login_view", error="db_save_failed"))
 
     return create_user_session_redirect(user, fb_name)

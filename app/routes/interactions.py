@@ -1,5 +1,6 @@
-from flask import Blueprint, request, jsonify
-from flask_jwt_extended import jwt_required, get_jwt_identity
+from flask import Blueprint, jsonify, request
+from flask_jwt_extended import get_jwt_identity, jwt_required
+
 from app import db
 from app.models import Interaction, Product
 
@@ -7,21 +8,30 @@ interactions_bp = Blueprint("interactions", __name__)
 
 
 @interactions_bp.route("", methods=["POST"])
-@jwt_required()
+@jwt_required(optional=True)
 def track():
-    user_id = int(get_jwt_identity())
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
+    interaction_type = (data.get("type") or "").strip().lower()
+    raw_product_id = data.get("product_id")
 
-    if data["type"] not in ["view", "click", "purchase"]:
-        return jsonify({"msg": "Tipe interaksi tidak valid"}), 400
+    if interaction_type not in ("view", "click", "purchase"):
+        return jsonify({"error": "Tipe interaksi tidak valid"}), 400
 
-    if not Product.query.get(data["product_id"]):
-        return jsonify({"msg": "Produk tidak ditemukan"}), 404
+    try:
+        product_id = int(str(raw_product_id).strip())
+    except (TypeError, ValueError):
+        return jsonify({"error": "ID produk tidak valid"}), 400
+
+    if not Product.query.get(product_id):
+        return jsonify({"error": "Produk tidak ditemukan"}), 404
+
+    identity = get_jwt_identity()
+    user_id = int(identity) if identity is not None else None
 
     interaction = Interaction(
         user_id=user_id,
-        product_id=data["product_id"],
-        type=data["type"]
+        product_id=product_id,
+        type=interaction_type,
     )
     db.session.add(interaction)
     db.session.commit()

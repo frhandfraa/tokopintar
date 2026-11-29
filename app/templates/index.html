@@ -326,11 +326,12 @@
             </a>
 
             <!-- SEARCH BAR -->
-            <form class="search-box-modern d-flex" onsubmit="handleSearchSubmit(event)">
+            <form class="search-box-modern d-flex position-relative" onsubmit="handleSearchSubmit(event)">
                 <div class="input-group">
                     <button class="btn-search-submit" type="submit"><i class="bi bi-search"></i></button>
-                    <input type="text" id="search-input" class="form-control" placeholder="Cari di TokoPintar..." oninput="handleSearchInput()">
+                    <input type="text" id="search-input" class="form-control" placeholder="Cari di TokoPintar..." autocomplete="off" oninput="handleSearchInput()">
                 </div>
+                <div id="search-suggestions" class="list-group position-absolute w-100 shadow-sm d-none" style="top: 100%; left: 0; z-index: 1050; max-height: 280px; overflow-y: auto;"></div>
             </form>
 
             <!-- ACTION ICONS & PROFILE -->
@@ -410,9 +411,28 @@
             <span class="small text-muted d-none d-lg-inline" id="catalog-count-info">Memuat produk...</span>
         </div>
 
-        <!-- HEADING KATALOG -->
-        <div class="d-flex justify-content-between align-items-center mb-3">
+        <!-- REKOMENDASI AI UNTUKMU -->
+        <div class="mb-4 d-none" id="ai-rec-section">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h6 class="fw-bold mb-0"><i class="bi bi-stars text-warning me-1"></i> <span id="ai-rec-title">Pilihan AI Untukmu</span></h6>
+                <span class="badge bg-success-subtle text-success border border-success-subtle">Rekomendasi Pintar</span>
+            </div>
+            <div class="row g-3" id="ai-rec-grid"></div>
+        </div>
+
+        <!-- HEADING KATALOG + SORT & FILTER -->
+        <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
             <h5 class="fw-bold mb-0" id="catalog-heading">Rekomendasi Untukmu</h5>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+                <input type="number" id="filter-min-price" class="form-control form-control-sm" style="width: 115px;" placeholder="Harga Min" min="0" onchange="loadProducts(1)">
+                <input type="number" id="filter-max-price" class="form-control form-control-sm" style="width: 115px;" placeholder="Harga Max" min="0" onchange="loadProducts(1)">
+                <select id="sort-select" class="form-select form-select-sm" style="width: 165px;" onchange="loadProducts(1)">
+                    <option value="">Urutkan: Terbaru</option>
+                    <option value="price_asc">Harga Terendah</option>
+                    <option value="price_desc">Harga Tertinggi</option>
+                    <option value="rating_desc">Rating Tertinggi</option>
+                </select>
+            </div>
         </div>
 
         <!-- LOADER -->
@@ -486,11 +506,14 @@
     </footer>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="/static/js/common.js"></script>
     <script>
+        const esc = window.TokoPintar.escapeHtml;
         let currentPage = 1;
         let currentSearch = '';
         let currentCategory = '';
         let searchTimeout = null;
+        let suggestTimeout = null;
 
         const urlParams = new URLSearchParams(window.location.search);
         const sellerFilter = urlParams.get('seller_id') || '';
@@ -509,25 +532,12 @@
             new bootstrap.Toast(el).show();
         }
 
-        document.addEventListener('DOMContentLoaded', () => {
-            // Tangkap token & data user hasil redirect OAuth (Google / Facebook)
-            const oauthToken = urlParams.get('token');
-            if (oauthToken) {
-                localStorage.setItem('token', oauthToken);
-                if (urlParams.get('user_id')) localStorage.setItem('user_id', urlParams.get('user_id'));
-                if (urlParams.get('user_name')) localStorage.setItem('user_name', urlParams.get('user_name'));
-                if (urlParams.get('user_role')) localStorage.setItem('user_role', urlParams.get('user_role'));
-
-                // Hapus parameter sensitif dari URL bar agar bersih & aman
-                const cleanParams = new URLSearchParams(window.location.search);
-                cleanParams.delete('token');
-                cleanParams.delete('user_id');
-                cleanParams.delete('user_name');
-                cleanParams.delete('user_role');
-                const cleanQuery = cleanParams.toString();
-                window.history.replaceState({}, document.title, window.location.pathname + (cleanQuery ? `?${cleanQuery}` : ''));
-
-                showToast(`Selamat datang, ${urlParams.get('user_name') || 'Pengguna'}!`);
+        document.addEventListener('DOMContentLoaded', async () => {
+            // Tukar session OAuth dengan JWT secara aman (tanpa token di URL)
+            const oauthUser = await TokoPintar.exchangeOAuthSession();
+            if (oauthUser) {
+                await TokoPintar.syncServerCartAndWishlist();
+                showToast(`Selamat datang, ${oauthUser.name || 'Pengguna'}!`);
             }
 
             const token = localStorage.getItem('token');
@@ -536,7 +546,8 @@
             const savedAddr = localStorage.getItem('user_address');
 
             if (savedAddr) {
-                document.getElementById('home-ship-dest').innerHTML = `${savedAddr.split(',').slice(0, 2).join(',')} <i class="bi bi-chevron-down small"></i>`;
+                const shipDest = document.getElementById('home-ship-dest');
+                shipDest.innerHTML = `${esc(savedAddr.split(',').slice(0, 2).join(','))} <i class="bi bi-chevron-down small"></i>`;
             }
 
             if (token && name) {
@@ -551,12 +562,13 @@
             }
 
             updateCartBadge();
+            loadDynamicCategories();
+            loadAiRecommendations();
             loadProducts(1);
         });
 
         function logout() {
-            localStorage.clear();
-            window.location.reload();
+            TokoPintar.logout('/api/products/view');
         }
 
         function updateCartBadge() {
@@ -571,19 +583,20 @@
             return JSON.parse(localStorage.getItem('wishlist')) || [];
         }
 
-        function toggleCardWishlist(event, id, name, price, image) {
+        async function toggleCardWishlist(event, id, name, price, image) {
             event.preventDefault();
             event.stopPropagation();
 
-            if (!localStorage.getItem('token')) {
+            const token = localStorage.getItem('token');
+            if (!token) {
                 showToast('Silakan masuk terlebih dahulu untuk menyimpan ke Wishlist.', false);
                 setTimeout(() => { window.location.href = '/api/auth/view/login'; }, 1000);
                 return;
             }
 
+            const btn = event.currentTarget;
             let wishlist = getWishlist();
             const idx = wishlist.findIndex(item => String(item.id) === String(id));
-            const btn = event.currentTarget;
 
             if (idx > -1) {
                 wishlist.splice(idx, 1);
@@ -597,20 +610,128 @@
                 showToast('Ditambahkan ke Wishlist!');
             }
             localStorage.setItem('wishlist', JSON.stringify(wishlist));
+
+            fetch('/api/wishlist/toggle', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${token}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ product_id: String(id) })
+            }).catch(() => {});
         }
 
         function handleSearchSubmit(e) {
             e.preventDefault();
+            document.getElementById('search-suggestions').classList.add('d-none');
             currentSearch = document.getElementById('search-input').value.trim();
             loadProducts(1);
         }
 
         function handleSearchInput() {
+            const q = document.getElementById('search-input').value.trim();
             clearTimeout(searchTimeout);
             searchTimeout = setTimeout(() => {
-                currentSearch = document.getElementById('search-input').value.trim();
+                currentSearch = q;
                 loadProducts(1);
             }, 350);
+
+            clearTimeout(suggestTimeout);
+            const box = document.getElementById('search-suggestions');
+            if (q.length < 2) {
+                box.classList.add('d-none');
+                return;
+            }
+            suggestTimeout = setTimeout(() => {
+                fetch(`/api/products/suggestions?q=${encodeURIComponent(q)}`)
+                    .then(r => r.json())
+                    .then(res => {
+                        const list = res.data || [];
+                        if (list.length === 0) {
+                            box.classList.add('d-none');
+                            return;
+                        }
+                        box.innerHTML = '';
+                        list.forEach(text => {
+                            const item = document.createElement('button');
+                            item.type = 'button';
+                            item.className = 'list-group-item list-group-item-action small';
+                            item.innerText = text;
+                            item.onclick = () => {
+                                document.getElementById('search-input').value = text;
+                                currentSearch = text;
+                                box.classList.add('d-none');
+                                loadProducts(1);
+                            };
+                            box.appendChild(item);
+                        });
+                        box.classList.remove('d-none');
+                    })
+                    .catch(() => {});
+            }, 220);
+        }
+
+        document.addEventListener('click', (e) => {
+            const box = document.getElementById('search-suggestions');
+            const input = document.getElementById('search-input');
+            if (box && e.target !== input && !box.contains(e.target)) {
+                box.classList.add('d-none');
+            }
+        });
+
+        function loadDynamicCategories() {
+            fetch('/api/products/categories')
+                .then(r => r.json())
+                .then(res => {
+                    const cats = (res.data || []).slice(0, 8);
+                    if (cats.length === 0) return;
+                    const pills = document.getElementById('category-pills');
+                    pills.innerHTML = '<button type="button" class="cat-tab-btn active" onclick="filterByCategory(\'\', this)">Untuk Kamu</button>';
+                    cats.forEach(c => {
+                        const btn = document.createElement('button');
+                        btn.type = 'button';
+                        btn.className = 'cat-tab-btn';
+                        btn.innerText = c;
+                        btn.onclick = () => filterByCategory(c, btn);
+                        pills.appendChild(btn);
+                    });
+                })
+                .catch(() => {});
+        }
+
+        function loadAiRecommendations() {
+            const token = localStorage.getItem('token');
+            const headers = token ? { 'Authorization': `Bearer ${token}` } : {};
+            fetch('/api/products/recommendations/for-me?k=6', { headers })
+                .then(r => r.json())
+                .then(res => {
+                    const items = res.data || [];
+                    if (items.length === 0) return;
+                    document.getElementById('ai-rec-title').innerText =
+                        res.source === 'personalized' ? 'Rekomendasi AI Berdasarkan Aktivitasmu' : 'Produk Populer Pilihan AI';
+                    const grid = document.getElementById('ai-rec-grid');
+                    grid.innerHTML = '';
+                    items.slice(0, 6).forEach(p => {
+                        const imgUrl = resolveProductImg(p);
+                        grid.innerHTML += `
+                            <div class="col-6 col-md-4 col-lg-2">
+                                <a href="/api/products/view/${esc(p.id)}" class="text-decoration-none" onclick="TokoPintar.trackInteraction('${esc(p.id)}', 'click')">
+                                    <div class="product-card">
+                                        <div class="product-img-wrap">
+                                            <img src="${esc(imgUrl)}" class="product-img" alt="${esc(p.name)}" loading="lazy">
+                                        </div>
+                                        <div class="p-2 d-flex flex-column flex-grow-1">
+                                            <div class="product-title mb-1">${esc(p.name)}</div>
+                                            <div class="product-price mb-1" style="font-size:0.92rem;">${formatRupiah(p.price)}</div>
+                                            <div class="small text-muted mt-auto"><i class="bi bi-star-fill text-warning"></i> ${esc(p.rating || 0)}</div>
+                                        </div>
+                                    </div>
+                                </a>
+                            </div>`;
+                    });
+                    document.getElementById('ai-rec-section').classList.remove('d-none');
+                })
+                .catch(() => {});
         }
 
         function filterByCategory(cat, btnEl) {
@@ -636,6 +757,12 @@
             if (currentSearch) url += `&search=${encodeURIComponent(currentSearch)}`;
             if (currentCategory) url += `&category=${encodeURIComponent(currentCategory)}`;
             if (sellerFilter) url += `&seller_id=${encodeURIComponent(sellerFilter)}`;
+            const sortVal = document.getElementById('sort-select')?.value || '';
+            const minPrice = document.getElementById('filter-min-price')?.value || '';
+            const maxPrice = document.getElementById('filter-max-price')?.value || '';
+            if (sortVal) url += `&sort=${encodeURIComponent(sortVal)}`;
+            if (minPrice) url += `&min_price=${encodeURIComponent(minPrice)}`;
+            if (maxPrice) url += `&max_price=${encodeURIComponent(maxPrice)}`;
 
             fetch(url)
                 .then(res => res.json())
@@ -647,7 +774,7 @@
 
                     document.getElementById('catalog-heading').innerText = currentSearch
                         ? `Hasil Pencarian "${currentSearch}"`
-                        : (sellerFilter ? 'Etalase Toko' : 'Rekomendasi Untukmu');
+                        : (sellerFilter ? 'Etalase Toko' : 'Katalog Produk');
                     document.getElementById('catalog-count-info').innerText = `Menampilkan ${items.length} dari ${meta.total_items || items.length} produk`;
 
                     if (items.length === 0) {
@@ -665,27 +792,31 @@
                         const imgUrl = resolveProductImg(p);
                         const isWished = wishlist.some(w => String(w.id) === String(p.id));
                         const soldCount = (Number(String(p.id).slice(-3)) % 450) + 50;
-                        const safeName = (p.name || 'Produk').replace(/'/g, "\\'");
+                        const safeNameJs = (p.name || 'Produk').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+                        const outOfStock = (p.stock || 0) <= 0;
 
                         grid.innerHTML += `
                             <div class="col-6 col-md-4 col-lg-3 col-xl-2">
-                                <a href="/api/products/view/${p.id}" class="text-decoration-none">
+                                <a href="/api/products/view/${esc(p.id)}" class="text-decoration-none" onclick="TokoPintar.trackInteraction('${esc(p.id)}', 'click')">
                                     <div class="product-card">
                                         <div class="product-img-wrap">
-                                            <img src="${imgUrl}" class="product-img" alt="${p.name}" loading="lazy">
+                                            <img src="${esc(imgUrl)}" class="product-img" alt="${esc(p.name)}" loading="lazy">
                                             <button type="button" class="btn-wish-float ${isWished ? 'active' : ''}"
-                                                onclick="toggleCardWishlist(event, '${p.id}', '${safeName}', ${p.price || 0}, '${imgUrl}')"
+                                                onclick="toggleCardWishlist(event, '${esc(p.id)}', '${safeNameJs}', ${Number(p.price || 0)}, '${esc(imgUrl)}')"
                                                 title="Simpan ke Wishlist">
                                                 <i class="bi ${isWished ? 'bi-heart-fill' : 'bi-heart'}"></i>
                                             </button>
                                         </div>
                                         <div class="p-2.5 p-3 d-flex flex-column flex-grow-1">
-                                            <div class="product-title mb-1">${p.name}</div>
+                                            <div class="product-title mb-1">${esc(p.name)}</div>
                                             <div class="product-price mb-1">${formatRupiah(p.price)}</div>
-                                            <div class="mb-2"><span class="badge-cashback">Bebas Ongkir</span></div>
+                                            <div class="mb-2 d-flex gap-1 flex-wrap">
+                                                <span class="badge-cashback">Bebas Ongkir</span>
+                                                ${outOfStock ? '<span class="badge bg-danger-subtle text-danger" style="font-size:0.7rem;">Habis</span>' : ''}
+                                            </div>
                                             <div class="mt-auto small text-muted" style="font-size: 0.78rem;">
-                                                <div class="text-truncate"><i class="bi bi-patch-check-fill text-primary"></i> ${p.seller_name || 'Jakarta'}</div>
-                                                <div class="mt-1"><i class="bi bi-star-fill text-warning"></i> ${p.rating || 0} • ${soldCount} terjual</div>
+                                                <div class="text-truncate"><i class="bi bi-patch-check-fill text-primary"></i> ${esc(p.seller_name || 'TokoPintar Official')}</div>
+                                                <div class="mt-1"><i class="bi bi-star-fill text-warning"></i> ${esc(p.rating || 0)} • ${soldCount} terjual</div>
                                             </div>
                                         </div>
                                     </div>

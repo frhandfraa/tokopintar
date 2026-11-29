@@ -108,10 +108,10 @@
                         <div class="col-md-6">
                             <label class="form-label small text-muted mb-1">Pilih Kurir Pengiriman</label>
                             <select id="shipping-courier" class="form-select form-select-sm" onchange="recalculateSummary()">
-                                <option value="12000">Reguler (2-3 Hari) - Rp 12.000</option>
-                                <option value="8000">Hemat / Ekonomi (4-6 Hari) - Rp 8.000</option>
-                                <option value="25000">Next Day Express (1 Hari) - Rp 25.000</option>
-                                <option value="0">Ambil di Toko - Gratis</option>
+                                <option value="12000" data-courier="reguler">Reguler (2-3 Hari) - Rp 12.000</option>
+                                <option value="8000" data-courier="hemat">Hemat / Ekonomi (4-6 Hari) - Rp 8.000</option>
+                                <option value="25000" data-courier="express">Next Day Express (1 Hari) - Rp 25.000</option>
+                                <option value="0" data-courier="pickup">Ambil di Toko - Gratis</option>
                             </select>
                         </div>
 
@@ -198,7 +198,9 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="/static/js/common.js"></script>
     <script>
+        const esc = window.TokoPintar.escapeHtml;
         const token = localStorage.getItem('token');
         const userName = localStorage.getItem('user_name');
         let activePromo = null;
@@ -373,29 +375,29 @@
 
             cart.forEach((item, index) => {
                 const lineTotal = (item.price || 0) * (item.qty || 1);
-                const imgUrl = item.image || `https://loremflickr.com/200/200/product?lock=${item.id}`;
+                const imgUrl = item.image || `https://picsum.photos/seed/${item.id}/200/200`;
 
                 container.innerHTML += `
                     <div class="d-flex align-items-center justify-content-between gap-3 py-3 ${index < cart.length - 1 ? 'border-bottom' : ''} flex-wrap">
                         <div class="d-flex align-items-center gap-3 flex-grow-1">
-                            <input class="form-check-input mt-0" type="checkbox" ${item.selected ? 'checked' : ''} onchange="toggleItemSelect('${item.id}', this.checked)">
-                            <a href="/api/products/view/${item.id}">
-                                <img src="${imgUrl}" class="cart-item-img" alt="${item.name}">
+                            <input class="form-check-input mt-0" type="checkbox" ${item.selected ? 'checked' : ''} onchange="toggleItemSelect('${esc(item.id)}', this.checked)">
+                            <a href="/api/products/view/${esc(item.id)}">
+                                <img src="${esc(imgUrl)}" class="cart-item-img" alt="${esc(item.name)}">
                             </a>
                             <div>
-                                <a href="/api/products/view/${item.id}" class="fw-bold text-dark text-decoration-none d-block mb-1" style="font-size: 0.98rem;">${item.name}</a>
+                                <a href="/api/products/view/${esc(item.id)}" class="fw-bold text-dark text-decoration-none d-block mb-1" style="font-size: 0.98rem;">${esc(item.name)}</a>
                                 <div class="text-muted small mb-2">${formatRupiah(item.price)} / barang</div>
                                 <div class="qty-control">
-                                    <button type="button" onclick="changeQty('${item.id}', -1)">-</button>
-                                    <span>${item.qty}</span>
-                                    <button type="button" onclick="changeQty('${item.id}', 1)">+</button>
+                                    <button type="button" onclick="changeQty('${esc(item.id)}', -1)">-</button>
+                                    <span>${Number(item.qty || 1)}</span>
+                                    <button type="button" onclick="changeQty('${esc(item.id)}', 1)">+</button>
                                 </div>
                             </div>
                         </div>
 
                         <div class="text-end ms-auto">
                             <div class="fw-bold text-dark mb-2">${formatRupiah(lineTotal)}</div>
-                            <button type="button" class="btn btn-sm btn-outline-danger" title="Hapus produk" onclick="removeItem('${item.id}')">
+                            <button type="button" class="btn btn-sm btn-outline-danger" title="Hapus produk" onclick="removeItem('${esc(item.id)}')">
                                 <i class="bi bi-trash"></i>
                             </button>
                         </div>
@@ -453,25 +455,52 @@
             renderCart();
         }
 
-        function applyPromoCode() {
+        async function applyPromoCode() {
             const code = document.getElementById('promo-code-input').value.trim().toUpperCase();
             const fb = document.getElementById('promo-feedback');
-
-            if (code === 'TOKOPINTAR10') {
-                activePromo = { code: 'TOKOPINTAR10', type: 'percent', value: 10 };
-                fb.className = 'small mt-1 text-success fw-semibold';
-                fb.innerText = 'Kode TOKOPINTAR10 aktif! Diskon 10% diterapkan.';
-            } else if (code === 'GRATISONGKIR') {
-                activePromo = { code: 'GRATISONGKIR', type: 'shipping', value: 25000 };
-                fb.className = 'small mt-1 text-success fw-semibold';
-                fb.innerText = 'Kode GRATISONGKIR aktif! Potongan ongkir s/d Rp 25.000.';
-            } else if (code === '') {
+            if (!code) {
                 activePromo = null;
                 fb.innerText = '';
-            } else {
+                recalculateSummary();
+                return;
+            }
+
+            const cart = getCart().filter(i => i.selected);
+            const subtotal = cart.reduce((sum, i) => sum + ((i.price || 0) * (i.qty || 1)), 0);
+            const courierEl = document.getElementById('shipping-courier');
+            const courierCode = courierEl?.selectedOptions?.[0]?.dataset?.courier || 'reguler';
+
+            if (!token) {
+                showToast('Masuk terlebih dahulu untuk memvalidasi kode promo.', false);
+                return;
+            }
+
+            try {
+                const res = await fetch('/api/orders/validate-promo', {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code, subtotal, courier: courierCode })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.valid) {
+                    activePromo = null;
+                    fb.className = 'small mt-1 text-danger';
+                    fb.innerText = data.error || 'Kode promo tidak valid.';
+                } else {
+                    activePromo = {
+                        code: data.promo.code,
+                        type: data.promo.discount_type,
+                        value: data.promo.value,
+                        max_discount: data.promo.max_discount,
+                        server_discount: data.discount
+                    };
+                    fb.className = 'small mt-1 text-success fw-semibold';
+                    fb.innerText = `Kode ${data.promo.code} aktif! ${data.promo.description || 'Diskon diterapkan.'}`;
+                }
+            } catch (e) {
                 activePromo = null;
                 fb.className = 'small mt-1 text-danger';
-                fb.innerText = 'Kode promo tidak valid. Coba TOKOPINTAR10 atau GRATISONGKIR.';
+                fb.innerText = 'Gagal memeriksa kode promo.';
             }
             recalculateSummary();
         }
@@ -489,8 +518,13 @@
             if (activePromo && selectedItems.length > 0) {
                 if (activePromo.type === 'percent') {
                     discount = Math.round(subtotal * (activePromo.value / 100));
+                    if (activePromo.max_discount) {
+                        discount = Math.min(discount, activePromo.max_discount);
+                    }
                 } else if (activePromo.type === 'shipping') {
                     discount = Math.min(shippingCost, activePromo.value);
+                } else if (activePromo.type === 'fixed') {
+                    discount = Math.min(subtotal, activePromo.value);
                 }
             }
 
@@ -550,13 +584,8 @@
 
             const courierEl = document.getElementById('shipping-courier');
             const shippingCost = courierEl ? parseInt(courierEl.value || 0) : 0;
+            const courierCode = courierEl?.selectedOptions?.[0]?.dataset?.courier || 'reguler';
             const subtotal = selectedItems.reduce((sum, i) => sum + ((i.price || 0) * (i.qty || 1)), 0);
-            let discount = 0;
-            if (activePromo) {
-                discount = activePromo.type === 'percent'
-                    ? Math.round(subtotal * (activePromo.value / 100))
-                    : Math.min(shippingCost, activePromo.value);
-            }
 
             const paymentMethod = document.getElementById('payment-method').value;
             const btn = document.getElementById('btn-checkout');
@@ -567,11 +596,11 @@
                 items: selectedItems.map(i => ({
                     product_id: i.id,
                     quantity: i.qty,
-                    qty: i.qty,
-                    price: i.price
+                    qty: i.qty
                 })),
+                courier: courierCode,
                 shipping_cost: shippingCost,
-                discount: discount,
+                promo_code: activePromo ? activePromo.code : '',
                 shipping_address: fullAddress,
                 payment_method: paymentMethod
             };
@@ -627,17 +656,18 @@
                     list.innerHTML = '';
 
                     items.forEach(p => {
-                        const img = p.image_url || `https://loremflickr.com/300/300/product?lock=${p.id}`;
+                        const img = p.image_url || `https://picsum.photos/seed/${p.id}/300/300`;
+                        const safeNameJs = (p.name || 'Produk').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
                         list.innerHTML += `
                             <div class="col-6 col-md-3">
                                 <div class="rec-card d-flex flex-column">
-                                    <a href="/api/products/view/${p.id}">
-                                        <img src="${img}" class="rec-img" alt="${p.name}">
+                                    <a href="/api/products/view/${esc(p.id)}">
+                                        <img src="${esc(img)}" class="rec-img" alt="${esc(p.name)}">
                                     </a>
                                     <div class="p-3 d-flex flex-column flex-grow-1">
-                                        <a href="/api/products/view/${p.id}" class="text-dark text-decoration-none fw-semibold text-truncate mb-1" style="font-size: 0.9rem;" title="${p.name}">${p.name}</a>
+                                        <a href="/api/products/view/${esc(p.id)}" class="text-dark text-decoration-none fw-semibold text-truncate mb-1" style="font-size: 0.9rem;" title="${esc(p.name)}">${esc(p.name)}</a>
                                         <div class="text-success fw-bold mb-2">${formatRupiah(p.price)}</div>
-                                        <button type="button" class="btn btn-sm btn-outline-success fw-bold mt-auto w-100" onclick="quickAddRec('${p.id}', '${p.name.replace(/'/g, "\\'")}', ${p.price}, '${img}')">
+                                        <button type="button" class="btn btn-sm btn-outline-success fw-bold mt-auto w-100" onclick="quickAddRec('${esc(p.id)}', '${safeNameJs}', ${Number(p.price || 0)}, '${esc(img)}')">
                                             + Keranjang
                                         </button>
                                     </div>

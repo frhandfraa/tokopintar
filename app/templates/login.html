@@ -365,6 +365,7 @@
         </div>
     </div>
 
+    <script src="/static/js/common.js"></script>
     <script>
         let loginMode = 'pembeli';
 
@@ -445,7 +446,7 @@
                 body: JSON.stringify({ email, password })
             })
             .then(res => res.json())
-            .then(data => {
+            .then(async data => {
                 if (data.error) throw new Error(data.error);
 
                 const userRole = data.user.role;
@@ -459,8 +460,11 @@
                 localStorage.setItem('token', data.access_token);
                 localStorage.setItem('user_role', data.user.role);
                 localStorage.setItem('user_name', data.user.name);
+                localStorage.setItem('user_email', data.user.email || email);
                 localStorage.setItem('user_id', data.user.id);
-                
+
+                await TokoPintar.syncServerCartAndWishlist();
+
                 if (userRole === 'admin' || userRole === 'pedagang') window.location.href = '/api/admin/dashboard';
                 else window.location.href = '/api/products/view';
             })

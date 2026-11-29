@@ -72,6 +72,18 @@
                 <div class="content-card d-none" id="section-profil">
                     <h5 class="fw-bold mb-1">Profil Saya</h5>
                     <p class="text-muted small mb-4">Kelola informasi profil Anda untuk mengontrol, melindungi dan mengamankan akun.</p>
+
+                    <div class="d-flex align-items-center gap-3 pb-4 mb-4 border-bottom flex-wrap">
+                        <img src="https://ui-avatars.com/api/?name=User&background=03AC0E&color=fff" id="prof-avatar-preview" class="rounded-circle border border-success" style="width: 72px; height: 72px; object-fit: cover;" alt="Foto Profil">
+                        <div>
+                            <label for="avatar-file-input" class="btn btn-sm btn-outline-success fw-bold mb-1">
+                                <i class="bi bi-camera-fill me-1"></i> Ubah Foto Profil
+                            </label>
+                            <input type="file" id="avatar-file-input" class="d-none" accept=".jpg,.jpeg,.png,.webp" onchange="uploadProfileAvatar(this)">
+                            <div class="small text-muted">Format JPG, PNG, atau WEBP.</div>
+                        </div>
+                    </div>
+
                     <form id="profileForm" onsubmit="saveProfileInfo(event)">
                         <div class="row g-3">
                             <div class="col-md-6">
@@ -80,18 +92,29 @@
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label small text-muted">Email</label>
-                                <input type="email" id="prof-email" class="form-control" required>
+                                <input type="email" id="prof-email" class="form-control bg-light" readonly>
                             </div>
                             <div class="col-md-6">
                                 <label class="form-label small text-muted">Nomor Telepon</label>
                                 <input type="text" id="prof-phone" class="form-control" placeholder="08xxxxxxxxxx">
                             </div>
                             <div class="col-md-6">
+                                <label class="form-label small text-muted">Jenis Kelamin</label>
+                                <select id="prof-gender" class="form-select">
+                                    <option value="Laki-laki">Laki-laki</option>
+                                    <option value="Perempuan">Perempuan</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small text-muted">Tanggal Lahir</label>
+                                <input type="date" id="prof-birth-date" class="form-control">
+                            </div>
+                            <div class="col-md-6">
                                 <label class="form-label small text-muted">Role Akun</label>
                                 <input type="text" id="prof-role" class="form-control bg-light" readonly>
                             </div>
                         </div>
-                        <button type="submit" class="btn btn-tokped mt-4">Simpan Perubahan</button>
+                        <button type="submit" class="btn btn-tokped mt-4" id="btn-save-profile">Simpan Perubahan</button>
                     </form>
                 </div>
 
@@ -115,15 +138,19 @@
                     <h5 class="fw-bold mb-1">Ubah Password</h5>
                     <p class="text-muted small mb-4">Untuk keamanan akun Anda, mohon jangan menyebarkan password Anda kepada orang lain.</p>
                     <form onsubmit="changeUserPassword(event)">
-                        <div class="mb-3" style="max-width: 400px;">
+                        <div class="mb-3" id="old-pass-group" style="max-width: 400px;">
                             <label class="form-label small text-muted">Password Lama</label>
-                            <input type="password" id="old-pass" class="form-control" required>
+                            <input type="password" id="old-pass" class="form-control">
                         </div>
                         <div class="mb-3" style="max-width: 400px;">
-                            <label class="form-label small text-muted">Password Baru</label>
+                            <label class="form-label small text-muted">Password Baru (min. 6 karakter)</label>
                             <input type="password" id="new-pass" class="form-control" minlength="6" required>
                         </div>
-                        <button type="submit" class="btn btn-tokped">Perbarui Password</button>
+                        <div class="mb-3" style="max-width: 400px;">
+                            <label class="form-label small text-muted">Konfirmasi Password Baru</label>
+                            <input type="password" id="confirm-pass" class="form-control" minlength="6" required>
+                        </div>
+                        <button type="submit" class="btn btn-tokped" id="btn-change-pass">Perbarui Password</button>
                     </form>
                 </div>
             </div>
@@ -219,22 +246,101 @@
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="/static/js/common.js"></script>
     <script>
+        const esc = window.TokoPintar.escapeHtml;
         const token = localStorage.getItem('token');
-        const userName = localStorage.getItem('user_name') || 'Pengguna';
-        const userRole = localStorage.getItem('user_role') || 'pembeli';
-        const userEmail = localStorage.getItem('user_email') || '';
+        let userName = localStorage.getItem('user_name') || 'Pengguna';
+        let userRole = localStorage.getItem('user_role') || 'pembeli';
+        let userEmail = localStorage.getItem('user_email') || '';
+        let savedAddresses = [];
+        let requiresOldPassword = true;
 
         if (!token) {
             window.location.href = '/api/auth/view/login';
         }
 
-        document.getElementById('sidebar-username').innerText = userName;
-        document.getElementById('sidebar-avatar').src = `https://ui-avatars.com/api/?name=${encodeURIComponent(userName)}&background=03AC0E&color=fff`;
-        document.getElementById('prof-name').value = userName;
-        document.getElementById('prof-email').value = userEmail;
-        document.getElementById('prof-role').value = userRole.toUpperCase();
-        document.getElementById('prof-phone').value = localStorage.getItem('user_phone') || '';
+        const authHeaders = (isJson = true) => {
+            const h = { 'Authorization': `Bearer ${token}` };
+            if (isJson) h['Content-Type'] = 'application/json';
+            return h;
+        };
+
+        function handleAuthError(res) {
+            if (res.status === 401) {
+                TokoPintar.logout('/api/auth/view/login');
+                throw new Error('Sesi berakhir');
+            }
+            return res;
+        }
+
+        function syncPrimaryAddressToLocal(addresses) {
+            const primary = (addresses || []).find(a => a.is_primary) || (addresses || [])[0];
+            if (primary) {
+                const formatted = primary.lat && primary.lng
+                    ? `${primary.full_address} (GPS: ${primary.lat}, ${primary.lng})`
+                    : primary.full_address;
+                localStorage.setItem('user_address', formatted);
+                if (primary.lat && primary.lng) {
+                    localStorage.setItem('user_lat', primary.lat);
+                    localStorage.setItem('user_lng', primary.lng);
+                } else {
+                    localStorage.removeItem('user_lat');
+                    localStorage.removeItem('user_lng');
+                }
+            } else {
+                localStorage.removeItem('user_address');
+                localStorage.removeItem('user_lat');
+                localStorage.removeItem('user_lng');
+            }
+        }
+
+        function updateAvatarDisplay(avatarUrl, name) {
+            const fallback = `https://ui-avatars.com/api/?name=${encodeURIComponent(name || 'User')}&background=03AC0E&color=fff`;
+            const finalSrc = avatarUrl || fallback;
+            document.getElementById('sidebar-avatar').src = finalSrc;
+            const prev = document.getElementById('prof-avatar-preview');
+            if (prev) prev.src = finalSrc;
+        }
+
+        async function loadProfile() {
+            try {
+                const res = await fetch('/api/profile', { headers: authHeaders(false) }).then(handleAuthError);
+                const payload = await res.json();
+                if (!res.ok) throw new Error(payload.error || 'Gagal memuat profil');
+
+                const d = payload.data;
+                userName = d.name || 'Pengguna';
+                userRole = d.role || 'pembeli';
+                userEmail = d.email || '';
+                requiresOldPassword = d.has_local_password !== false;
+                savedAddresses = d.addresses || [];
+
+                localStorage.setItem('user_name', userName);
+                localStorage.setItem('user_email', userEmail);
+                localStorage.setItem('user_role', userRole);
+                localStorage.setItem('user_phone', d.phone || '');
+
+                document.getElementById('sidebar-username').innerText = userName;
+                document.getElementById('prof-name').value = userName;
+                document.getElementById('prof-email').value = userEmail;
+                document.getElementById('prof-role').value = userRole.toUpperCase();
+                document.getElementById('prof-phone').value = d.phone || '';
+                document.getElementById('prof-gender').value = d.gender || 'Laki-laki';
+                document.getElementById('prof-birth-date').value = d.birth_date || '';
+                updateAvatarDisplay(d.avatar_url, userName);
+
+                const oldPassGroup = document.getElementById('old-pass-group');
+                if (oldPassGroup) oldPassGroup.classList.toggle('d-none', !requiresOldPassword);
+
+                syncPrimaryAddressToLocal(savedAddresses);
+                renderAddresses();
+            } catch (err) {
+                if (err.message !== 'Sesi berakhir') {
+                    showToast(err.message || 'Gagal memuat profil', false);
+                }
+            }
+        }
 
         const addressModal = new bootstrap.Modal(document.getElementById('addressModal'));
         let profMap = null;
@@ -249,8 +355,7 @@
         }
 
         function logout() {
-            localStorage.clear();
-            window.location.href = '/api/auth/view/login';
+            TokoPintar.logout('/api/auth/view/login');
         }
 
         function switchProfileTab(tab) {
@@ -333,32 +438,9 @@
             }
         }
 
-        // --- MANAJEMEN DAFTAR ALAMAT ---
-        function getSavedAddresses() {
-            return JSON.parse(localStorage.getItem('user_addresses_list')) || [];
-        }
-
-        function saveAddressesList(list) {
-            localStorage.setItem('user_addresses_list', JSON.stringify(list));
-            const primary = list.find(a => a.isPrimary) || list[0];
-            if (primary) {
-                const formatted = primary.lat && primary.lng
-                    ? `${primary.fullAddress} (GPS: ${primary.lat}, ${primary.lng})`
-                    : primary.fullAddress;
-                localStorage.setItem('user_address', formatted);
-                if (primary.lat && primary.lng) {
-                    localStorage.setItem('user_lat', primary.lat);
-                    localStorage.setItem('user_lng', primary.lng);
-                }
-            } else {
-                localStorage.removeItem('user_address');
-                localStorage.removeItem('user_lat');
-                localStorage.removeItem('user_lng');
-            }
-        }
-
+        // --- MANAJEMEN DAFTAR ALAMAT (DB BACKED) ---
         function renderAddresses() {
-            const list = getSavedAddresses();
+            const list = savedAddresses;
             const container = document.getElementById('address-list-container');
 
             if (list.length === 0) {
@@ -373,26 +455,28 @@
             container.innerHTML = '';
             list.forEach(addr => {
                 const gmapsBadge = (addr.lat && addr.lng)
-                    ? `<a href="https://www.google.com/maps?q=${addr.lat},${addr.lng}" target="_blank" class="badge bg-primary text-decoration-none ms-1"><i class="bi bi-geo-alt-fill"></i> Pinpoint GPS</a>`
+                    ? `<a href="https://www.google.com/maps?q=${encodeURIComponent(addr.lat)},${encodeURIComponent(addr.lng)}" target="_blank" class="badge bg-primary text-decoration-none ms-1"><i class="bi bi-geo-alt-fill"></i> Pinpoint GPS</a>`
                     : '';
+                const canMutate = addr.id !== 'addr-default';
 
                 container.innerHTML += `
-                    <div class="address-card ${addr.isPrimary ? 'primary-addr' : ''}">
+                    <div class="address-card ${addr.is_primary ? 'primary-addr' : ''}">
                         <div class="d-flex justify-content-between align-items-start flex-wrap gap-2">
                             <div>
                                 <div class="d-flex align-items-center gap-2 mb-1">
-                                    <span class="badge bg-secondary">${addr.label}</span>
-                                    ${addr.isPrimary ? '<span class="badge bg-success">Alamat Utama</span>' : ''}
+                                    <span class="badge bg-secondary">${esc(addr.label)}</span>
+                                    ${addr.is_primary ? '<span class="badge bg-success">Alamat Utama</span>' : ''}
                                     ${gmapsBadge}
                                 </div>
-                                <div class="fw-bold">${addr.recipient} <span class="text-muted fw-normal">| ${addr.phone}</span></div>
-                                <p class="text-muted small mb-0 mt-1">${addr.fullAddress}</p>
+                                <div class="fw-bold">${esc(addr.recipient)} <span class="text-muted fw-normal">| ${esc(addr.phone)}</span></div>
+                                <p class="text-muted small mb-0 mt-1">${esc(addr.full_address)}</p>
                             </div>
+                            ${canMutate ? `
                             <div class="d-flex gap-2">
-                                ${!addr.isPrimary ? `<button type="button" class="btn btn-sm btn-outline-success fw-semibold" onclick="setPrimaryAddress('${addr.id}')">Jadikan Utama</button>` : ''}
-                                <button type="button" class="btn btn-sm btn-outline-primary" onclick="editAddress('${addr.id}')"><i class="bi bi-pencil"></i></button>
-                                <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteAddress('${addr.id}')"><i class="bi bi-trash"></i></button>
-                            </div>
+                                ${!addr.is_primary ? `<button type="button" class="btn btn-sm btn-outline-success fw-semibold" onclick="setPrimaryAddress('${esc(addr.id)}')">Jadikan Utama</button>` : ''}
+                                <button type="button" class="btn btn-sm btn-outline-primary" onclick="editAddress('${esc(addr.id)}')"><i class="bi bi-pencil"></i></button>
+                                <button type="button" class="btn btn-sm btn-outline-danger" onclick="deleteAddress('${esc(addr.id)}')"><i class="bi bi-trash"></i></button>
+                            </div>` : ''}
                         </div>
                     </div>`;
             });
@@ -402,7 +486,7 @@
             document.getElementById('addrModalTitle').innerText = 'Alamat Baru';
             document.getElementById('addr-edit-id').value = '';
             document.getElementById('addr-recipient').value = userName;
-            document.getElementById('addr-phone').value = localStorage.getItem('user_phone') || '';
+            document.getElementById('addr-phone').value = document.getElementById('prof-phone').value || '';
             document.getElementById('addr-label').value = 'Rumah';
             document.getElementById('addr-full').value = '';
             document.getElementById('addr-lat').value = '';
@@ -413,7 +497,7 @@
         }
 
         function editAddress(id) {
-            const addr = getSavedAddresses().find(a => a.id === id);
+            const addr = savedAddresses.find(a => String(a.id) === String(id));
             if (!addr) return;
 
             document.getElementById('addrModalTitle').innerText = 'Ubah Alamat';
@@ -421,99 +505,163 @@
             document.getElementById('addr-recipient').value = addr.recipient;
             document.getElementById('addr-phone').value = addr.phone;
             document.getElementById('addr-label').value = addr.label;
-            document.getElementById('addr-full').value = addr.fullAddress;
-            document.getElementById('addr-is-primary').checked = addr.isPrimary;
+            document.getElementById('addr-full').value = addr.full_address;
+            document.getElementById('addr-is-primary').checked = addr.is_primary;
 
             if (addr.lat && addr.lng) {
                 addressModal.show();
                 setTimeout(() => initProfileMap(parseFloat(addr.lat), parseFloat(addr.lng), false), 250);
             } else {
+                document.getElementById('addr-lat').value = '';
+                document.getElementById('addr-lng').value = '';
                 document.getElementById('prof-map-wrapper').classList.add('d-none');
                 addressModal.show();
             }
         }
 
-        function saveNewAddress() {
+        async function saveNewAddress() {
             const recipient = document.getElementById('addr-recipient').value.trim();
             const phone = document.getElementById('addr-phone').value.trim();
             const label = document.getElementById('addr-label').value;
-            const fullAddress = document.getElementById('addr-full').value.trim();
+            const full_address = document.getElementById('addr-full').value.trim();
             const lat = document.getElementById('addr-lat').value;
             const lng = document.getElementById('addr-lng').value;
-            const isPrimary = document.getElementById('addr-is-primary').checked;
+            const is_primary = document.getElementById('addr-is-primary').checked;
             const editId = document.getElementById('addr-edit-id').value;
 
-            if (!recipient || !phone || !fullAddress) {
+            if (!recipient || !phone || !full_address) {
                 showToast('Nama penerima, nomor telepon, dan alamat lengkap wajib diisi!', false);
                 return;
             }
 
-            let list = getSavedAddresses();
-            if (isPrimary) {
-                list = list.map(a => ({ ...a, isPrimary: false }));
-            }
+            const url = editId ? `/api/profile/addresses/${editId}` : '/api/profile/addresses';
+            const method = editId ? 'PUT' : 'POST';
 
-            if (editId) {
-                list = list.map(a => a.id === editId ? { ...a, recipient, phone, label, fullAddress, lat, lng, isPrimary } : a);
-            } else {
-                list.unshift({
-                    id: 'addr_' + Date.now(),
-                    recipient,
-                    phone,
-                    label,
-                    fullAddress,
-                    lat,
-                    lng,
-                    isPrimary: list.length === 0 ? true : isPrimary
-                });
-            }
+            try {
+                const res = await fetch(url, {
+                    method,
+                    headers: authHeaders(),
+                    body: JSON.stringify({ label, recipient, phone, full_address, lat, lng, is_primary })
+                }).then(handleAuthError);
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Gagal menyimpan alamat');
 
-            saveAddressesList(list);
-            addressModal.hide();
-            renderAddresses();
-            showToast('Alamat pengiriman berhasil disimpan!');
+                savedAddresses = data.addresses || [];
+                syncPrimaryAddressToLocal(savedAddresses);
+                addressModal.hide();
+                renderAddresses();
+                showToast(data.message || 'Alamat pengiriman berhasil disimpan!');
+            } catch (err) {
+                if (err.message !== 'Sesi berakhir') showToast(err.message, false);
+            }
         }
 
-        function setPrimaryAddress(id) {
-            const list = getSavedAddresses().map(a => ({ ...a, isPrimary: a.id === id }));
-            saveAddressesList(list);
-            renderAddresses();
-            showToast('Alamat utama diperbarui & disinkronkan ke Keranjang!');
-        }
-
-        function deleteAddress(id) {
-            let list = getSavedAddresses().filter(a => a.id !== id);
-            if (list.length > 0 && !list.some(a => a.isPrimary)) {
-                list[0].isPrimary = true;
+        async function setPrimaryAddress(id) {
+            try {
+                const res = await fetch(`/api/profile/addresses/${id}/primary`, {
+                    method: 'POST',
+                    headers: authHeaders(false)
+                }).then(handleAuthError);
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Gagal memperbarui alamat utama');
+                savedAddresses = data.addresses || [];
+                syncPrimaryAddressToLocal(savedAddresses);
+                renderAddresses();
+                showToast('Alamat utama diperbarui & disinkronkan ke Keranjang!');
+            } catch (err) {
+                if (err.message !== 'Sesi berakhir') showToast(err.message, false);
             }
-            saveAddressesList(list);
-            renderAddresses();
-            showToast('Alamat dihapus.', false);
         }
 
-        function saveProfileInfo(e) {
+        async function deleteAddress(id) {
+            try {
+                const res = await fetch(`/api/profile/addresses/${id}`, {
+                    method: 'DELETE',
+                    headers: authHeaders(false)
+                }).then(handleAuthError);
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Gagal menghapus alamat');
+                savedAddresses = data.addresses || [];
+                syncPrimaryAddressToLocal(savedAddresses);
+                renderAddresses();
+                showToast('Alamat dihapus.', false);
+            } catch (err) {
+                if (err.message !== 'Sesi berakhir') showToast(err.message, false);
+            }
+        }
+
+        async function uploadProfileAvatar(input) {
+            if (!input.files || !input.files[0]) return;
+            const fd = new FormData();
+            fd.append('avatar', input.files[0]);
+            try {
+                const res = await fetch('/api/profile/avatar', {
+                    method: 'POST',
+                    headers: authHeaders(false),
+                    body: fd
+                }).then(handleAuthError);
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Gagal mengunggah foto');
+                updateAvatarDisplay(data.avatar_url, userName);
+                showToast(data.message || 'Foto profil berhasil diperbarui!');
+            } catch (err) {
+                if (err.message !== 'Sesi berakhir') showToast(err.message, false);
+            }
+        }
+
+        async function saveProfileInfo(e) {
             e.preventDefault();
-            const newName = document.getElementById('prof-name').value.trim();
-            const newEmail = document.getElementById('prof-email').value.trim();
-            const newPhone = document.getElementById('prof-phone').value.trim();
+            const name = document.getElementById('prof-name').value.trim();
+            const phone = document.getElementById('prof-phone').value.trim();
+            const gender = document.getElementById('prof-gender').value;
+            const birth_date = document.getElementById('prof-birth-date').value;
 
-            localStorage.setItem('user_name', newName);
-            localStorage.setItem('user_email', newEmail);
-            localStorage.setItem('user_phone', newPhone);
+            try {
+                const res = await fetch('/api/profile', {
+                    method: 'PUT',
+                    headers: authHeaders(),
+                    body: JSON.stringify({ name, phone, gender, birth_date })
+                }).then(handleAuthError);
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Gagal memperbarui profil');
 
-            document.getElementById('sidebar-username').innerText = newName;
-            document.getElementById('sidebar-avatar').src = `https://ui-avatars.com/api/?name=${encodeURIComponent(newName)}&background=03AC0E&color=fff`;
-            showToast('Informasi profil berhasil disimpan!');
+                userName = data.user_name || name;
+                localStorage.setItem('user_name', userName);
+                localStorage.setItem('user_phone', phone);
+                document.getElementById('sidebar-username').innerText = userName;
+                showToast(data.message || 'Informasi profil berhasil disimpan!');
+            } catch (err) {
+                if (err.message !== 'Sesi berakhir') showToast(err.message, false);
+            }
         }
 
-        function changeUserPassword(e) {
+        async function changeUserPassword(e) {
             e.preventDefault();
-            document.getElementById('old-pass').value = '';
-            document.getElementById('new-pass').value = '';
-            showToast('Password berhasil diperbarui!');
+            const old_password = document.getElementById('old-pass').value;
+            const new_password = document.getElementById('new-pass').value;
+            const confirm_password = document.getElementById('confirm-pass').value;
+
+            try {
+                const res = await fetch('/api/profile/password', {
+                    method: 'POST',
+                    headers: authHeaders(),
+                    body: JSON.stringify({ old_password, new_password, confirm_password })
+                }).then(handleAuthError);
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Gagal memperbarui password');
+
+                document.getElementById('old-pass').value = '';
+                document.getElementById('new-pass').value = '';
+                document.getElementById('confirm-pass').value = '';
+                requiresOldPassword = true;
+                document.getElementById('old-pass-group').classList.remove('d-none');
+                showToast(data.message || 'Password berhasil diperbarui!');
+            } catch (err) {
+                if (err.message !== 'Sesi berakhir') showToast(err.message, false);
+            }
         }
 
-        document.addEventListener('DOMContentLoaded', renderAddresses);
+        document.addEventListener('DOMContentLoaded', loadProfile);
     </script>
 </body>
 </html>

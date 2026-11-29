@@ -1,23 +1,70 @@
-version: "3.9"
-
 services:
   db:
     image: postgres:16
     container_name: db_tokoonline
     environment:
-      POSTGRES_USER: user123
-      POSTGRES_PASSWORD: password123
-      POSTGRES_DB: db_tokoonline
+      POSTGRES_USER: ${POSTGRES_USER:-user123}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password123}
+      POSTGRES_DB: ${POSTGRES_DB:-db_tokoonline}
     ports:
       - "5433:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-user123} -d ${POSTGRES_DB:-db_tokoonline}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   redis:
     image: redis:7-alpine
     container_name: tokopintar_redis
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ai_service:
+    build: .
+    container_name: tokopintar_ai
+    command: gunicorn -w 2 -b 0.0.0.0:5001 ai_service.app:app
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-user123}:${POSTGRES_PASSWORD:-password123}@db:5432/${POSTGRES_DB:-db_tokoonline}
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "5001:5001"
+    volumes:
+      - ./ai_service/models:/app/ai_service/models
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    build: .
+    container_name: tokopintar_web
+    command: gunicorn -w 2 -b 0.0.0.0:5000 run:app
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-user123}:${POSTGRES_PASSWORD:-password123}@db:5432/${POSTGRES_DB:-db_tokoonline}
+      REDIS_URL: redis://redis:6379/0
+      AI_SERVICE_URL: http://ai_service:5001
+    ports:
+      - "5000:5000"
+    volumes:
+      - ./app/static/uploads:/app/app/static/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+      ai_service:
+        condition: service_started
 
 volumes:
   pgdata:

@@ -1,47 +1,75 @@
 import os
-import json
-import uuid
+import secrets
 import time
 from functools import wraps
-from flask import Blueprint, render_template, jsonify, request, current_app
-from flask_jwt_extended import jwt_required, get_jwt_identity
-from werkzeug.utils import secure_filename
+
+import requests
+from flask import Blueprint, current_app, jsonify, render_template, request
+from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy import func
+from werkzeug.utils import secure_filename
+import uuid
+
 from app import db
-import app.models as models
+from app.models import (
+    CartItem,
+    Interaction,
+    Order,
+    OrderItem,
+    Product,
+    PromoCode,
+    Review,
+    User,
+    WishlistItem,
+)
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
+dashboard_bp = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 
 ALLOWED_IMAGE_EXT = {"png", "jpg", "jpeg", "webp", "gif"}
+ALLOWED_ORDER_STATUSES = {"Pending", "Diproses", "Dikirim", "Selesai", "Dibatalkan"}
 
 
 def is_allowed_image(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_IMAGE_EXT
 
 
-def _load_order_meta():
-    path = os.path.join(current_app.root_path, "static", "data", "order_meta.json")
-    if not os.path.exists(path):
-        return {}
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+def _get_staff_user():
+    user_id = int(get_jwt_identity())
+    user = User.query.get(user_id)
+    role = (getattr(user, "role", "") or "").lower()
+    if not user or role not in ("admin", "pedagang"):
+        return None, False
+    return user, (role == "admin")
 
 
 def admin_or_seller_required(fn):
     @wraps(fn)
     @jwt_required()
     def wrapper(*args, **kwargs):
-        user_id = int(get_jwt_identity())
-        UserModel = getattr(models, "User", None)
-        user = UserModel.query.get(user_id) if UserModel else None
-        role = (getattr(user, "role", "") or "").lower()
-        if not user or role not in ("admin", "pedagang"):
+        user, is_admin = _get_staff_user()
+        if not user:
             return jsonify({"error": "Akses ditolak. Khusus Admin atau Pedagang."}), 403
-        return fn(*args, **kwargs)
+        return fn(*args, current_staff=user, is_admin=is_admin, **kwargs)
     return wrapper
+
+
+def admin_only_required(fn):
+    @wraps(fn)
+    @jwt_required()
+    def wrapper(*args, **kwargs):
+        user, is_admin = _get_staff_user()
+        if not user or not is_admin:
+            return jsonify({"error": "Akses ditolak. Khusus Admin."}), 403
+        return fn(*args, current_staff=user, **kwargs)
+    return wrapper
+
+
+def _generate_unique_product_id() -> int:
+    while True:
+        candidate = int(time.time() * 1000) * 1000 + secrets.randbelow(1000)
+        if not Product.query.get(candidate):
+            return candidate
 
 
 @admin_bp.route("/dashboard")
@@ -49,95 +77,175 @@ def dashboard_view():
     return render_template("admin_dashboard.html")
 
 
-# --- STATISTIK TOKO ---
-@admin_bp.route("/stats", methods=["GET"])
-@admin_or_seller_required
-def get_admin_stats():
-    ProductModel = getattr(models, "Product", None)
-    OrderModel = getattr(models, "Order", None)
-    OrderItemModel = getattr(models, "OrderItem", None)
+def _build_stats_payload(current_staff, is_admin):
+    prod_query = Product.query
+    if not is_admin:
+        prod_query = prod_query.filter(Product.seller_id == current_staff.id)
 
-    total_revenue = 0
-    total_orders = 0
-    if OrderModel:
-        total_orders = OrderModel.query.count()
-        rev_sum = db.session.query(func.coalesce(func.sum(OrderModel.total), 0)).filter(
-            func.lower(OrderModel.status) != "dibatalkan"
-        ).scalar()
+    total_products = prod_query.count()
+    low_prods = (
+        prod_query.filter(Product.stock <= 5)
+        .order_by(Product.stock.asc())
+        .limit(15)
+        .all()
+    )
+    low_stock_list = [
+        {"id": str(p.id), "name": p.name, "stock": p.stock or 0}
+        for p in low_prods
+    ]
+
+    if is_admin:
+        total_orders = Order.query.count()
+        rev_sum = (
+            db.session.query(func.coalesce(func.sum(Order.total), 0))
+            .filter(func.lower(Order.status) != "dibatalkan")
+            .scalar()
+        )
         total_revenue = float(rev_sum or 0)
 
-    total_products = ProductModel.query.count() if ProductModel else 0
-
-    low_stock_list = []
-    if ProductModel:
-        low_prods = ProductModel.query.filter(ProductModel.stock <= 5).order_by(ProductModel.stock.asc()).limit(15).all()
-        low_stock_list = [{"id": str(p.id), "name": p.name, "stock": p.stock or 0} for p in low_prods]
-
-    top_products_list = []
-    if OrderItemModel and ProductModel:
         top_rows = (
             db.session.query(
-                OrderItemModel.product_id,
-                func.sum(OrderItemModel.quantity).label("total_sold")
+                OrderItem.product_id,
+                func.sum(OrderItem.quantity).label("total_sold"),
             )
-            .group_by(OrderItemModel.product_id)
-            .order_by(func.sum(OrderItemModel.quantity).desc())
+            .join(Order, OrderItem.order_id == Order.id)
+            .filter(func.lower(Order.status) != "dibatalkan")
+            .group_by(OrderItem.product_id)
+            .order_by(func.sum(OrderItem.quantity).desc())
             .limit(5)
             .all()
         )
-        for pid, sold in top_rows:
-            prod = ProductModel.query.filter_by(id=pid).first()
-            if prod:
-                top_products_list.append({
-                    "name": prod.name[:25] + ("..." if len(prod.name) > 25 else ""),
-                    "total_sold": int(sold or 0)
-                })
 
-    ctr_percentage = round(min(98.5, 12.4 + (total_orders * 1.8)), 1)
+        views_count = Interaction.query.filter_by(type="view").count()
+        clicks_count = Interaction.query.filter_by(type="click").count()
+        purchases_count = Interaction.query.filter_by(type="purchase").count()
+    else:
+        seller_order_ids_q = (
+            db.session.query(OrderItem.order_id)
+            .join(Product, OrderItem.product_id == Product.id)
+            .filter(Product.seller_id == current_staff.id)
+            .distinct()
+        )
+        total_orders = seller_order_ids_q.count()
 
+        rev_sum = (
+            db.session.query(
+                func.coalesce(func.sum(OrderItem.price * OrderItem.quantity), 0)
+            )
+            .join(Product, OrderItem.product_id == Product.id)
+            .join(Order, OrderItem.order_id == Order.id)
+            .filter(
+                Product.seller_id == current_staff.id,
+                func.lower(Order.status) != "dibatalkan",
+            )
+            .scalar()
+        )
+        total_revenue = float(rev_sum or 0)
+
+        top_rows = (
+            db.session.query(
+                OrderItem.product_id,
+                func.sum(OrderItem.quantity).label("total_sold"),
+            )
+            .join(Product, OrderItem.product_id == Product.id)
+            .join(Order, OrderItem.order_id == Order.id)
+            .filter(
+                Product.seller_id == current_staff.id,
+                func.lower(Order.status) != "dibatalkan",
+            )
+            .group_by(OrderItem.product_id)
+            .order_by(func.sum(OrderItem.quantity).desc())
+            .limit(5)
+            .all()
+        )
+
+        views_count = (
+            db.session.query(Interaction.id)
+            .join(Product, Interaction.product_id == Product.id)
+            .filter(Product.seller_id == current_staff.id, Interaction.type == "view")
+            .count()
+        )
+        clicks_count = (
+            db.session.query(Interaction.id)
+            .join(Product, Interaction.product_id == Product.id)
+            .filter(Product.seller_id == current_staff.id, Interaction.type == "click")
+            .count()
+        )
+        purchases_count = (
+            db.session.query(Interaction.id)
+            .join(Product, Interaction.product_id == Product.id)
+            .filter(Product.seller_id == current_staff.id, Interaction.type == "purchase")
+            .count()
+        )
+
+    top_products_list = []
+    for pid, sold in top_rows:
+        prod = Product.query.get(pid)
+        if prod:
+            top_products_list.append({
+                "id": str(prod.id),
+                "name": prod.name[:25] + ("..." if len(prod.name) > 25 else ""),
+                "total_sold": int(sold or 0),
+            })
+
+    ctr_percentage = round((clicks_count / views_count) * 100, 1) if views_count > 0 else 0.0
+
+    return {
+        "scope": "global" if is_admin else "seller",
+        "total_revenue": total_revenue,
+        "total_orders": total_orders,
+        "total_products": total_products,
+        "ctr_percentage": ctr_percentage,
+        "total_views": views_count,
+        "total_clicks": clicks_count,
+        "total_purchases": purchases_count,
+        "low_stock": low_stock_list,
+        "top_products": top_products_list,
+    }
+
+
+# --- STATISTIK TOKO ---
+@admin_bp.route("/stats", methods=["GET"])
+@admin_or_seller_required
+def get_admin_stats(current_staff, is_admin):
     return jsonify({
         "status": "success",
-        "data": {
-            "total_revenue": total_revenue,
-            "total_orders": total_orders,
-            "total_products": total_products,
-            "ctr_percentage": ctr_percentage,
-            "low_stock": low_stock_list,
-            "top_products": top_products_list,
-        }
+        "data": _build_stats_payload(current_staff, is_admin),
     }), 200
 
 
 # --- KELOLA PRODUK (LIST, SEARCH, PAGINATION) ---
 @admin_bp.route("/products", methods=["GET"])
 @admin_or_seller_required
-def get_admin_products():
-    page = request.args.get("page", 1, type=int)
-    per_page = request.args.get("per_page", 10, type=int)
+def get_admin_products(current_staff, is_admin):
+    page = max(1, request.args.get("page", 1, type=int))
+    per_page = min(50, max(1, request.args.get("per_page", 10, type=int)))
     search = (request.args.get("search") or "").strip()
 
-    ProductModel = getattr(models, "Product", None)
-    query = ProductModel.query
-
+    query = Product.query
+    if not is_admin:
+        query = query.filter(Product.seller_id == current_staff.id)
     if search:
-        query = query.filter(ProductModel.name.ilike(f"%{search}%"))
+        query = query.filter(Product.name.ilike(f"%{search}%"))
 
-    pagination = query.order_by(ProductModel.id.desc()).paginate(
+    pagination = query.order_by(Product.id.desc()).paginate(
         page=page, per_page=per_page, error_out=False
     )
 
-    items = []
-    for p in pagination.items:
-        items.append({
-            "id": p.id,
+    items = [
+        {
+            "id": str(p.id),
             "id_str": str(p.id),
+            "seller_id": p.seller_id,
             "name": p.name,
-            "category": getattr(p, "category", "Umum"),
+            "category": p.category or "Umum",
             "price": float(p.price or 0),
             "stock": int(p.stock or 0),
-            "image_url": getattr(p, "image_url", ""),
-            "description": getattr(p, "description", ""),
-        })
+            "image_url": p.image_url or "",
+            "description": p.description or "",
+        }
+        for p in pagination.items
+    ]
 
     return jsonify({
         "data": items,
@@ -145,14 +253,13 @@ def get_admin_products():
             "current_page": pagination.page,
             "total_pages": pagination.pages or 1,
             "total_items": pagination.total,
-        }
+        },
     }), 200
 
 
-# --- UPLOAD FOTO PRODUK ---
 @admin_bp.route("/products/upload-image", methods=["POST"])
 @admin_or_seller_required
-def upload_product_image():
+def upload_product_image(current_staff, is_admin):
     if "image" not in request.files:
         return jsonify({"error": "File gambar tidak ditemukan"}), 400
 
@@ -171,69 +278,80 @@ def upload_product_image():
 
     return jsonify({
         "message": "Foto produk berhasil diunggah!",
-        "image_url": f"/static/uploads/products/{fname}"
+        "image_url": f"/static/uploads/products/{fname}",
     }), 201
 
 
-# --- TAMBAH PRODUK BARU ---
 @admin_bp.route("/products", methods=["POST"])
 @admin_or_seller_required
-def create_admin_product():
-    user_id = int(get_jwt_identity())
+def create_admin_product(current_staff, is_admin):
     data = request.get_json(silent=True) or {}
-    ProductModel = getattr(models, "Product", None)
-
     name = (data.get("name") or "").strip()
     if not name:
         return jsonify({"error": "Nama produk wajib diisi"}), 400
 
     try:
-        new_id = int(time.time() * 1000000)
-        product = ProductModel(
-            id=new_id,
+        price = float(data.get("price") or 0)
+        stock = int(data.get("stock") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"error": "Harga dan stok harus berupa angka"}), 400
+
+    if price < 0 or stock < 0:
+        return jsonify({"error": "Harga dan stok tidak boleh bernilai negatif"}), 400
+
+    try:
+        product = Product(
+            id=_generate_unique_product_id(),
+            seller_id=current_staff.id,
             name=name,
             category=(data.get("category") or "Umum").strip(),
-            price=float(data.get("price") or 0),
-            stock=int(data.get("stock") or 0),
+            price=price,
+            stock=stock,
             image_url=(data.get("image_url") or "").strip(),
             description=(data.get("description") or "").strip(),
         )
-        if hasattr(product, "seller_id"):
-            product.seller_id = user_id
-
         db.session.add(product)
         db.session.commit()
         return jsonify({"message": "Produk berhasil ditambahkan!", "id": str(product.id)}), 201
-    except Exception as e:
+    except Exception as exc:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": str(exc)}), 500
 
 
-# --- UPDATE PRODUK & QUICK STOCK ---
 @admin_bp.route("/products/<product_id>", methods=["PUT"])
 @admin_or_seller_required
-def update_admin_product(product_id):
+def update_admin_product(product_id, current_staff, is_admin):
     data = request.get_json(silent=True) or {}
-    ProductModel = getattr(models, "Product", None)
-
     try:
         pid = int(str(product_id).strip())
     except ValueError:
         return jsonify({"error": "ID produk tidak valid"}), 400
 
-    product = ProductModel.query.filter_by(id=pid).first()
+    product = Product.query.get(pid)
     if not product:
         return jsonify({"error": "Produk tidak ditemukan"}), 404
 
+    if not is_admin and product.seller_id != current_staff.id:
+        return jsonify({"error": "Anda tidak berhak mengubah produk milik toko lain"}), 403
+
     try:
         if "name" in data and data["name"] is not None:
-            product.name = str(data["name"]).strip()
+            new_name = str(data["name"]).strip()
+            if not new_name:
+                return jsonify({"error": "Nama produk tidak boleh kosong"}), 400
+            product.name = new_name
         if "category" in data and data["category"] is not None:
             product.category = str(data["category"]).strip()
         if "price" in data and data["price"] is not None:
-            product.price = float(data["price"])
+            price = float(data["price"])
+            if price < 0:
+                return jsonify({"error": "Harga tidak boleh negatif"}), 400
+            product.price = price
         if "stock" in data and data["stock"] is not None:
-            product.stock = int(data["stock"])
+            stock = int(data["stock"])
+            if stock < 0:
+                return jsonify({"error": "Stok tidak boleh negatif"}), 400
+            product.stock = stock
         if "image_url" in data and data["image_url"] is not None:
             product.image_url = str(data["image_url"]).strip()
         if "description" in data and data["description"] is not None:
@@ -241,105 +359,112 @@ def update_admin_product(product_id):
 
         db.session.commit()
         return jsonify({"message": "Produk berhasil diperbarui!"}), 200
-    except Exception as e:
+    except (TypeError, ValueError):
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": "Format harga atau stok tidak valid"}), 400
+    except Exception as exc:
+        db.session.rollback()
+        return jsonify({"error": str(exc)}), 500
 
 
-# --- HAPUS PRODUK ---
 @admin_bp.route("/products/<product_id>", methods=["DELETE"])
 @admin_or_seller_required
-def delete_admin_product(product_id):
-    ProductModel = getattr(models, "Product", None)
-
+def delete_admin_product(product_id, current_staff, is_admin):
     try:
         pid = int(str(product_id).strip())
     except ValueError:
         return jsonify({"error": "ID produk tidak valid"}), 400
 
-    product = ProductModel.query.filter_by(id=pid).first()
+    product = Product.query.get(pid)
     if not product:
         return jsonify({"error": "Produk tidak ditemukan"}), 404
 
+    if not is_admin and product.seller_id != current_staff.id:
+        return jsonify({"error": "Anda tidak berhak menghapus produk milik toko lain"}), 403
+
+    if OrderItem.query.filter_by(product_id=pid).first():
+        return jsonify({
+            "error": "Produk memiliki riwayat transaksi dan tidak dapat dihapus. Ubah stok menjadi 0 untuk menonaktifkannya."
+        }), 400
+
     try:
+        Interaction.query.filter_by(product_id=pid).delete(synchronize_session=False)
+        Review.query.filter_by(product_id=pid).delete(synchronize_session=False)
+        CartItem.query.filter_by(product_id=pid).delete(synchronize_session=False)
+        WishlistItem.query.filter_by(product_id=pid).delete(synchronize_session=False)
         db.session.delete(product)
         db.session.commit()
         return jsonify({"message": "Produk berhasil dihapus!"}), 200
-    except Exception as e:
+    except Exception as exc:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": str(exc)}), 500
 
 
-# --- MANAJEMEN PESANAN MASUK (DENGAN DETAIL PEMBELI, ITEM, & ALAMAT GPS) ---
+# --- MANAJEMEN PESANAN MASUK ---
 @admin_bp.route("/orders", methods=["GET"])
 @admin_or_seller_required
-def get_admin_orders():
-    page = request.args.get("page", 1, type=int)
-    per_page = request.args.get("per_page", 10, type=int)
+def get_admin_orders(current_staff, is_admin):
+    page = max(1, request.args.get("page", 1, type=int))
+    per_page = min(50, max(1, request.args.get("per_page", 10, type=int)))
+    status_filter = (request.args.get("status") or "").strip().lower()
 
-    OrderModel = getattr(models, "Order", None)
-    OrderItemModel = getattr(models, "OrderItem", None)
-    UserModel = getattr(models, "User", None)
-    ProductModel = getattr(models, "Product", None)
+    query = Order.query
+    if not is_admin:
+        seller_order_ids = (
+            db.session.query(OrderItem.order_id)
+            .join(Product, OrderItem.product_id == Product.id)
+            .filter(Product.seller_id == current_staff.id)
+            .distinct()
+        )
+        query = query.filter(Order.id.in_(seller_order_ids))
 
-    pagination = OrderModel.query.order_by(OrderModel.id.desc()).paginate(
+    if status_filter and status_filter != "all":
+        query = query.filter(func.lower(Order.status) == status_filter)
+
+    pagination = query.order_by(Order.id.desc()).paginate(
         page=page, per_page=per_page, error_out=False
     )
-    all_meta = _load_order_meta()
 
     orders_data = []
     for o in pagination.items:
-        buyer = UserModel.query.get(o.user_id) if UserModel and o.user_id else None
-        buyer_name = (
-            (getattr(buyer, "name", None) or getattr(buyer, "username", None))
-            if buyer
-            else f"User #{o.user_id}"
-        )
-        buyer_email = getattr(buyer, "email", "-") if buyer else "-"
-
-        raw_items = (
-            OrderItemModel.query.filter_by(order_id=o.id).all()
-            if OrderItemModel
-            else (getattr(o, "items", []) or [])
-        )
+        buyer = o.buyer or User.query.get(o.user_id)
+        buyer_name = buyer.name if buyer else f"User #{o.user_id}"
+        buyer_email = buyer.email if buyer else "-"
 
         items_list = []
-        for item in raw_items:
-            prod = ProductModel.query.filter_by(id=item.product_id).first() if ProductModel and getattr(item, "product_id", None) else None
-            qty = getattr(item, "quantity", None) or getattr(item, "qty", 1)
-            unit_price = float(getattr(item, "price", 0) or (getattr(prod, "price", 0) if prod else 0))
-
+        seller_subtotal = 0.0
+        for item in o.items:
+            prod = item.product or Product.query.get(item.product_id)
+            if not is_admin and (not prod or prod.seller_id != current_staff.id):
+                continue
+            qty = item.quantity or 1
+            unit_price = float(item.price or (prod.price if prod else 0))
+            line_sub = unit_price * qty
+            seller_subtotal += line_sub
             items_list.append({
-                "product_id": str(getattr(item, "product_id", "")),
-                "name": getattr(prod, "name", None) if prod else f"Produk #{getattr(item, 'product_id', '')}",
-                "image_url": getattr(prod, "image_url", None) if prod else "",
+                "product_id": str(item.product_id),
+                "name": prod.name if prod else f"Produk #{item.product_id}",
+                "image_url": prod.image_url if prod else "",
                 "qty": qty,
                 "price": unit_price,
-                "subtotal": unit_price * qty,
+                "subtotal": line_sub,
             })
 
-        meta = all_meta.get(str(o.id), {})
-        shipping_address = getattr(o, "shipping_address", None) or meta.get("shipping_address") or "Alamat belum dicantumkan"
-        payment_method = getattr(o, "payment_method", None) or meta.get("payment_method") or "Transfer Bank / E-Wallet"
-
-        created_str = (
-            o.created_at.strftime("%Y-%m-%d %H:%M")
-            if getattr(o, "created_at", None)
-            else "-"
-        )
+        year = o.created_at.year if o.created_at else 2026
+        created_str = o.created_at.strftime("%Y-%m-%d %H:%M") if o.created_at else "-"
 
         orders_data.append({
             "id": o.id,
-            "invoice": f"INV/TP/{o.created_at.year if getattr(o, 'created_at', None) else 2026}/{o.id:04d}",
+            "invoice": f"INV/TP/{year}/{o.id:04d}",
             "user_id": o.user_id,
             "customer_name": buyer_name,
             "customer_email": buyer_email,
-            "total": float(getattr(o, "total", 0) or 0),
+            "total": float(o.total or 0) if is_admin else seller_subtotal,
             "date": created_str,
-            "status": getattr(o, "status", "Pending") or "Pending",
-            "shipping_address": shipping_address,
-            "payment_method": payment_method,
-            "tracking_number": getattr(o, "tracking_number", None) or f"TP-{100000 + o.id}",
+            "status": o.status or "Pending",
+            "shipping_address": o.shipping_address or "Alamat belum dicantumkan",
+            "payment_method": o.payment_method or "Transfer Bank / E-Wallet",
+            "tracking_number": o.tracking_number or f"TP-{100000 + o.id}",
             "items": items_list,
         })
 
@@ -353,24 +478,145 @@ def get_admin_orders():
     }), 200
 
 
-# --- UPDATE STATUS PESANAN ---
 @admin_bp.route("/orders/<int:order_id>", methods=["PUT"])
 @admin_or_seller_required
-def update_admin_order_status(order_id):
+def update_admin_order_status(order_id, current_staff, is_admin):
     data = request.get_json(silent=True) or {}
     new_status = (data.get("status") or "").strip()
-    if not new_status:
-        return jsonify({"error": "Status baru tidak valid"}), 400
+    if new_status not in ALLOWED_ORDER_STATUSES:
+        return jsonify({"error": f"Status harus salah satu dari: {', '.join(sorted(ALLOWED_ORDER_STATUSES))}"}), 400
 
-    OrderModel = getattr(models, "Order", None)
-    order = OrderModel.query.get(order_id) if OrderModel else None
+    order = Order.query.get(order_id)
     if not order:
         return jsonify({"error": "Pesanan tidak ditemukan"}), 404
 
+    if not is_admin:
+        owns_item = (
+            db.session.query(OrderItem.id)
+            .join(Product, OrderItem.product_id == Product.id)
+            .filter(OrderItem.order_id == order.id, Product.seller_id == current_staff.id)
+            .first()
+        )
+        if not owns_item:
+            return jsonify({"error": "Anda tidak berhak mengubah pesanan milik toko lain"}), 403
+
     try:
+        prev_status = (order.status or "").lower()
+        if new_status.lower() == "dibatalkan" and prev_status != "dibatalkan":
+            for item in order.items:
+                prod = Product.query.get(item.product_id)
+                if prod:
+                    prod.stock = int(prod.stock or 0) + int(item.quantity or 0)
+
         order.status = new_status
         db.session.commit()
         return jsonify({"message": f"Status pesanan #{order_id} diubah menjadi {new_status}"}), 200
-    except Exception as e:
+    except Exception as exc:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": str(exc)}), 500
+
+
+# --- MANAJEMEN KODE PROMO (KHUSUS ADMIN) ---
+@admin_bp.route("/promos", methods=["GET"])
+@admin_only_required
+def list_promos(current_staff):
+    promos = PromoCode.query.order_by(PromoCode.id.desc()).all()
+    return jsonify({"data": [p.to_dict() for p in promos]}), 200
+
+
+@admin_bp.route("/promos", methods=["POST"])
+@admin_only_required
+def create_promo(current_staff):
+    data = request.get_json(silent=True) or {}
+    code = (data.get("code") or "").strip().upper()
+    discount_type = (data.get("discount_type") or "percent").strip().lower()
+    if not code:
+        return jsonify({"error": "Kode promo wajib diisi"}), 400
+    if discount_type not in ("percent", "fixed", "shipping"):
+        return jsonify({"error": "Tipe diskon harus percent, fixed, atau shipping"}), 400
+    if PromoCode.query.filter_by(code=code).first():
+        return jsonify({"error": f"Kode promo {code} sudah ada"}), 400
+
+    try:
+        value = float(data.get("value") or 0)
+        min_purchase = float(data.get("min_purchase") or 0)
+        max_discount = float(data["max_discount"]) if data.get("max_discount") not in (None, "") else None
+    except (TypeError, ValueError):
+        return jsonify({"error": "Nilai diskon harus berupa angka"}), 400
+
+    promo = PromoCode(
+        code=code,
+        description=(data.get("description") or "").strip(),
+        discount_type=discount_type,
+        value=value,
+        min_purchase=min_purchase,
+        max_discount=max_discount,
+        is_active=bool(data.get("is_active", True)),
+    )
+    db.session.add(promo)
+    db.session.commit()
+    return jsonify({"message": f"Promo {code} berhasil dibuat!", "data": promo.to_dict()}), 201
+
+
+@admin_bp.route("/promos/<int:promo_id>/toggle", methods=["POST"])
+@admin_only_required
+def toggle_promo(promo_id, current_staff):
+    promo = PromoCode.query.get(promo_id)
+    if not promo:
+        return jsonify({"error": "Promo tidak ditemukan"}), 404
+    promo.is_active = not bool(promo.is_active)
+    db.session.commit()
+    return jsonify({"message": "Status promo diperbarui", "data": promo.to_dict()}), 200
+
+
+# --- TRIGGER RETRAIN AI SERVICE ---
+@admin_bp.route("/ai/retrain", methods=["POST"])
+@admin_or_seller_required
+def trigger_ai_retrain(current_staff, is_admin):
+    ai_base = (current_app.config.get("AI_SERVICE_URL") or os.getenv("AI_SERVICE_URL", "http://localhost:5001")).rstrip("/")
+    try:
+        res = requests.post(f"{ai_base}/recommend/retrain", timeout=30)
+        payload = res.json()
+        if res.status_code != 200:
+            return jsonify({"error": payload.get("error", "Gagal melatih ulang model AI")}), res.status_code
+        return jsonify({"message": payload.get("msg", "Model AI berhasil dilatih ulang!")}), 200
+    except Exception as exc:
+        return jsonify({"error": f"AI Service tidak dapat dijangkau: {exc}"}), 502
+
+
+# ==========================================
+# DASHBOARD ALIASES (SESUAI DOKUMENTASI README)
+# ==========================================
+@dashboard_bp.route("/popular", methods=["GET"])
+@admin_or_seller_required
+def dashboard_popular(current_staff, is_admin):
+    stats = _build_stats_payload(current_staff, is_admin)
+    return jsonify({"data": stats["top_products"]}), 200
+
+
+@dashboard_bp.route("/ctr", methods=["GET"])
+@admin_or_seller_required
+def dashboard_ctr(current_staff, is_admin):
+    stats = _build_stats_payload(current_staff, is_admin)
+    return jsonify({
+        "data": {
+            "views": stats["total_views"],
+            "clicks": stats["total_clicks"],
+            "purchases": stats["total_purchases"],
+            "ctr_percentage": stats["ctr_percentage"],
+        }
+    }), 200
+
+
+@dashboard_bp.route("/summary", methods=["GET"])
+@admin_or_seller_required
+def dashboard_summary(current_staff, is_admin):
+    stats = _build_stats_payload(current_staff, is_admin)
+    return jsonify({
+        "data": {
+            "total_products": stats["total_products"],
+            "total_orders": stats["total_orders"],
+            "total_revenue": stats["total_revenue"],
+            "ctr_percentage": stats["ctr_percentage"],
+        }
+    }), 200
