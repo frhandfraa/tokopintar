@@ -608,9 +608,15 @@
             loadProductReviews();
         });
 
-        function logout() {
+        async function logout() {
             localStorage.clear();
-            window.location.reload();
+            try {
+                await fetch('/api/auth/logout', {
+                    method: 'POST',
+                    headers: { 'Accept': 'application/json' }
+                });
+            } catch (e) {}
+            window.location.href = '/api/products/view';
         }
 
         function requireLogin(actionLabel) {
