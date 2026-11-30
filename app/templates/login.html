@@ -377,12 +377,13 @@
         const urlErr = new URLSearchParams(window.location.search).get('error');
         if (urlErr) {
             const errMap = {
+                not_a_seller: 'Akun Google/Facebook ini terdaftar sebagai Pembeli. Silakan masuk melalui tab Pembeli atau daftar akun Pedagang baru.',
                 facebook_config_missing: 'Konfigurasi FB_APP_ID / FB_APP_SECRET belum lengkap di .env.',
                 facebook_invalid_secret: 'FB_APP_SECRET di .env tidak cocok dengan App Secret di Meta Developers.',
                 facebook_redirect_mismatch: 'FB_REDIRECT_URI tidak sama persis dengan Valid OAuth Redirect URIs di Meta Developers.',
                 facebook_token_failed: 'Gagal menukar token Facebook (cek FB_APP_SECRET, FB_REDIRECT_URI, atau koneksi internet server).',
                 facebook_auth_denied: 'Login Facebook dibatalkan atau ditolak.',
-                oauth_state_invalid: 'Sesi login tidak cocok atau kedaluwarsa. Mulai ulang login di tab yang sama dan gunakan host yang sama (localhost atau 127.0.0.1).',
+                oauth_state_invalid: 'Sesi login tidak cocok atau kedaluwarsa. Mulai ulang login di tab yang sama.',
                 google_config_missing: 'Konfigurasi GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET belum lengkap di .env.',
                 google_token_failed: 'Gagal menukar token Google. Pastikan GOOGLE_CLIENT_SECRET dan Redirect URI cocok dengan Google Cloud Console.',
                 google_profile_failed: 'Google berhasil dihubungi, tetapi data profil tidak dapat dibaca. Coba lagi.',
@@ -455,30 +456,28 @@
             fetch('/api/auth/login', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ email, password })
+                body: JSON.stringify({ email, password, role: loginMode })
             })
             .then(res => res.json())
             .then(async data => {
                 if (data.error) throw new Error(data.error);
 
-                const userRole = data.user.role;
-                
-                if (loginMode === 'pedagang') {
-                    if (userRole === 'pembeli') throw new Error("Akun ini bukan akun Pedagang. Silakan masuk melalui tab Pembeli.");
-                } else {
-                    if (userRole === 'pedagang' || userRole === 'admin') throw new Error("Anda adalah Pedagang/Admin. Silakan masuk melalui tab Pedagang.");
-                }
+                const activeRole = data.user.active_role || (loginMode === 'pedagang' ? data.user.role : 'pembeli');
 
                 localStorage.setItem('token', data.access_token);
-                localStorage.setItem('user_role', data.user.role);
+                localStorage.setItem('user_role', activeRole);
+                localStorage.setItem('account_role', data.user.role);
                 localStorage.setItem('user_name', data.user.name);
                 localStorage.setItem('user_email', data.user.email || email);
                 localStorage.setItem('user_id', data.user.id);
 
                 await TokoPintar.syncServerCartAndWishlist();
 
-                if (userRole === 'admin' || userRole === 'pedagang') window.location.href = '/api/admin/dashboard';
-                else window.location.href = '/api/products/view';
+                if (activeRole === 'admin' || activeRole === 'pedagang') {
+                    window.location.href = '/api/admin/dashboard';
+                } else {
+                    window.location.href = '/api/products/view';
+                }
             })
             .catch(err => {
                 alertBox.innerText = err.message;

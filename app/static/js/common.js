@@ -1,5 +1,5 @@
 /**
- * Shared frontend helpers for TokoPintar (XSS protection, formatting, auth sync).
+ * Shared frontend helpers for TokoPintar (XSS protection, formatting, auth sync, logout popup).
  */
 window.TokoPintar = (function () {
     function escapeHtml(value) {
@@ -20,6 +20,35 @@ window.TokoPintar = (function () {
         }).format(num || 0);
     }
 
+    function showGlobalPopup(message, isSuccess = true) {
+        let popup = document.getElementById('tp-global-popup');
+        if (!popup) {
+            popup = document.createElement('div');
+            popup.id = 'tp-global-popup';
+            popup.style.cssText = [
+                'position:fixed',
+                'bottom:24px',
+                'right:24px',
+                'z-index:99999',
+                'padding:14px 20px',
+                'border-radius:10px',
+                'color:#fff',
+                'font-weight:700',
+                'font-size:0.9rem',
+                'box-shadow:0 10px 25px rgba(0,0,0,0.2)',
+                'display:flex',
+                'align-items:center',
+                'gap:10px',
+                'transition:opacity 0.25s ease'
+            ].join(';');
+            document.body.appendChild(popup);
+        }
+        popup.style.backgroundColor = isSuccess ? '#03AC0E' : '#DC2626';
+        const iconClass = isSuccess ? 'bi-check-circle-fill' : 'bi-exclamation-circle-fill';
+        popup.innerHTML = `<i class="bi ${iconClass} fs-5"></i><span>${escapeHtml(message)}</span>`;
+        popup.style.opacity = '1';
+    }
+
     async function exchangeOAuthSession() {
         const params = new URLSearchParams(window.location.search);
         if (params.get('oauth') !== 'success') return null;
@@ -32,11 +61,13 @@ window.TokoPintar = (function () {
             if (!res.ok) return null;
             const data = await res.json();
             if (data.access_token && data.user) {
+                const effectiveRole = data.user.active_role || data.user.role || 'pembeli';
                 localStorage.setItem('token', data.access_token);
                 localStorage.setItem('user_id', data.user.id);
                 localStorage.setItem('user_name', data.user.name);
                 localStorage.setItem('user_email', data.user.email || '');
-                localStorage.setItem('user_role', data.user.role || 'pembeli');
+                localStorage.setItem('user_role', effectiveRole);
+                localStorage.setItem('account_role', data.user.role || 'pembeli');
             }
             params.delete('oauth');
             const cleanQuery = params.toString();
@@ -104,19 +135,33 @@ window.TokoPintar = (function () {
         }).catch(() => {});
     }
 
-    function logout(redirectUrl = '/api/auth/view/login') {
+    async function logout(redirectUrl = '/api/products/view') {
         localStorage.removeItem('token');
         localStorage.removeItem('user_id');
         localStorage.removeItem('user_name');
         localStorage.removeItem('user_email');
         localStorage.removeItem('user_role');
+        localStorage.removeItem('account_role');
         localStorage.removeItem('user_phone');
-        window.location.href = redirectUrl;
+
+        try {
+            await fetch('/api/auth/logout', {
+                method: 'POST',
+                headers: { 'Accept': 'application/json' },
+                credentials: 'same-origin'
+            });
+        } catch (e) {}
+
+        showGlobalPopup('Anda berhasil keluar (Logout). Mengalihkan halaman...', true);
+        setTimeout(() => {
+            window.location.href = redirectUrl;
+        }, 1200);
     }
 
     return {
         escapeHtml,
         formatRupiah,
+        showGlobalPopup,
         exchangeOAuthSession,
         syncServerCartAndWishlist,
         trackInteraction,

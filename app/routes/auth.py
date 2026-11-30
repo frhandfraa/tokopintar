@@ -115,18 +115,25 @@ def send_otp_email(recipient_email, recipient_name, otp_code):
         return False
 
 
-def create_user_session_redirect(user, fallback_name):
+def create_user_session_redirect(user, fallback_name, requested_role=None):
     """Set server session securely without exposing JWT in URL query parameters."""
     display_name = user.name or fallback_name
-    user_role = user.role or "pembeli"
+    db_role = (user.role or "pembeli").lower()
+    req_role = (requested_role or db_role).lower()
+
+    if req_role in ("pedagang", "admin") and db_role not in ("pedagang", "admin"):
+        return redirect(url_for("auth.login_view", error="not_a_seller"))
+
+    active_role = db_role if req_role in ("pedagang", "admin") else "pembeli"
 
     session.clear()
     session["user_id"] = user.id
     session["user_name"] = display_name
-    session["role"] = user_role
+    session["role"] = db_role
+    session["active_role"] = active_role
     session["oauth_exchange_ready"] = True
 
-    if user_role in ("admin", "pedagang"):
+    if active_role in ("admin", "pedagang"):
         return redirect("/api/admin/dashboard?oauth=success")
     return redirect("/api/products/view?oauth=success")
 
@@ -200,6 +207,7 @@ def login():
     data = request.get_json(silent=True) or request.form or {}
     email = (data.get("email") or "").strip().lower()
     password = data.get("password") or ""
+    requested_role = (data.get("role") or "").strip().lower()
 
     if not email or not password:
         if _wants_json():
@@ -212,19 +220,35 @@ def login():
             return jsonify({"error": "Email atau password salah"}), 401
         return redirect(url_for("auth.login_view", error="invalid_credentials"))
 
+    db_role = (user.role or "pembeli").lower()
+    if requested_role in ("pedagang", "admin") and db_role not in ("pedagang", "admin"):
+        if _wants_json():
+            return jsonify({"error": "Akun ini bukan akun Pedagang. Silakan masuk melalui tab Pembeli."}), 403
+        return redirect(url_for("auth.login_view", error="not_a_seller"))
+
+    if requested_role in ("pedagang", "admin"):
+        active_role = db_role
+    elif requested_role == "pembeli":
+        active_role = "pembeli"
+    else:
+        active_role = db_role
+
     access_token = create_access_token(identity=str(user.id))
     session["user_id"] = user.id
     session["user_name"] = user.name
-    session["role"] = user.role or "pembeli"
+    session["role"] = db_role
+    session["active_role"] = active_role
 
     if _wants_json():
+        user_payload = user.to_dict()
+        user_payload["active_role"] = active_role
         return jsonify({
             "message": "Login berhasil",
             "access_token": access_token,
-            "user": user.to_dict(),
+            "user": user_payload,
         }), 200
 
-    return create_user_session_redirect(user, user.email)
+    return create_user_session_redirect(user, user.email, requested_role=active_role)
 
 
 @auth_bp.route("/me", methods=["GET"])
@@ -249,10 +273,13 @@ def exchange_session_token():
         session.clear()
         return jsonify({"error": "Pengguna tidak ditemukan"}), 404
 
+    user_payload = user.to_dict()
+    user_payload["active_role"] = session.get("active_role") or user.role or "pembeli"
+
     access_token = create_access_token(identity=str(user.id))
     return jsonify({
         "access_token": access_token,
-        "user": user.to_dict(),
+        "user": user_payload,
     }), 200
 
 
@@ -388,7 +415,7 @@ def verify_otp():
             "user": new_user.to_dict(),
         }), 201
 
-    return create_user_session_redirect(new_user, pending["username"])
+    return create_user_session_redirect(new_user, pending["username"], requested_role=new_user.role)
 
 
 @auth_bp.route("/logout", methods=["GET", "POST"])
@@ -525,7 +552,7 @@ def google_callback():
             current_app.logger.exception("Google user save failed")
             return redirect(url_for("auth.login_view", error="db_save_failed"))
 
-    return create_user_session_redirect(user, google_name)
+    return create_user_session_redirect(user, google_name, requested_role=default_role)
 
 
 # ==========================================
@@ -641,4 +668,4 @@ def facebook_callback():
             db.session.rollback()
             return redirect(url_for("auth.login_view", error="db_save_failed"))
 
-    return create_user_session_redirect(user, fb_name)
+    return create_user_session_redirect(user, fb_name, requested_role=default_role)

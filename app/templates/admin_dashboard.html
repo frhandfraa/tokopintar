@@ -220,7 +220,6 @@
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
                 </div>
                 <div class="modal-body">
-                    <!-- INFO RINGKAS PEMBELI & PENGIRIMAN -->
                     <div class="row g-3 mb-3">
                         <div class="col-md-6">
                             <div class="p-3 rounded border bg-light h-100">
@@ -251,7 +250,6 @@
                         </div>
                     </div>
 
-                    <!-- DAFTAR ITEM PRODUK YANG DIPESAN -->
                     <h6 class="fw-bold mb-2">Daftar Produk Dipesan</h6>
                     <div class="table-responsive border rounded">
                         <table class="table table-sm align-middle mb-0">
@@ -334,15 +332,8 @@
             });
         }
 
-        async function logout() {
-            localStorage.clear();
-            try {
-                await fetch('/api/auth/logout', {
-                    method: 'POST',
-                    headers: { 'Accept': 'application/json' }
-                });
-            } catch (e) {}
-            window.location.href = '/api/products/view';
+        function logout() {
+            window.TokoPintar.logout('/api/products/view');
         }
 
         function showToast(msg, ok = true) {
@@ -376,7 +367,6 @@
             if (tab === 'promo') loadPromos();
         }
 
-        // --- LOAD STATISTIK ---
         function loadStats() {
             authFetch('/api/admin/stats', { headers: getHeaders() })
                 .then(res => { if (res.status === 403) throw new Error('Akses ditolak'); return res.json(); })
@@ -409,7 +399,6 @@
             }, 350);
         }
 
-        // --- LOAD PRODUK ---
         function loadAdminProducts(page = 1) {
             adminCurrentPage = page;
             const search = encodeURIComponent(document.getElementById('admin-search-product').value.trim());
@@ -460,7 +449,6 @@
                 });
         }
 
-        // --- UPDATE STOK CEPAT ---
         function quickUpdateStock(strId) {
             const input = document.getElementById(`stock-input-${strId}`);
             const newStock = parseInt(input.value);
@@ -486,7 +474,6 @@
             .catch(err => showToast("Gagal: " + err.message, false));
         }
 
-        // --- UPLOAD FILE FOTO PRODUK ---
         function handleProductImageUpload(input) {
             if (!input.files || !input.files[0]) return;
             const formData = new FormData();
@@ -508,7 +495,6 @@
             .catch(err => showToast('Upload gagal: ' + err.message, false));
         }
 
-        // --- LOAD PESANAN ---
         function getStatusBadgeHtml(status) {
             const s = (status || 'Pending').toLowerCase();
             if (s === 'selesai') return `<span class="badge bg-success">${status}</span>`;
@@ -594,7 +580,6 @@
             const addr = o.shipping_address || 'Alamat belum dicantumkan';
             document.getElementById('detail-shipping-address').innerText = addr;
 
-            // Deteksi otomatis koordinat GPS (Lat, Lng) untuk tombol Google Maps
             const gmapsBtn = document.getElementById('detail-gmaps-link');
             const gpsMatch = addr.match(/GPS:\s*(-?\d+\.\d+),\s*(-?\d+\.\d+)/i);
             if (gpsMatch) {
@@ -689,7 +674,6 @@
             });
         }
 
-        // --- MODAL TAMBAH & EDIT PRODUK ---
         function openAddModal() {
             document.getElementById('productId').value = '';
             document.getElementById('productName').value = '';
