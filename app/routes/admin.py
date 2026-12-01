@@ -21,9 +21,8 @@ from app.models import (
     User,
     WishlistItem,
 )
-from app.services.recommender import ContentBasedRecommender
-from app.services.storage import upload_media_file
-
+from ai_service.recommender import ContentBasedRecommender
+from ai_service.storage import upload_media_file
 admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 dashboard_bp = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 

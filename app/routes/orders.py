@@ -17,8 +17,7 @@ from app.models import (
     Review,
     User,
 )
-from app.services.storage import is_allowed_file, upload_media_file
-
+from ai_service.storage import is_allowed_file, upload_media_file
 orders_bp = Blueprint("orders", __name__, url_prefix="/api/orders")
 
 COURIER_OPTIONS = {
