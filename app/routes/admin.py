@@ -3,12 +3,11 @@ import secrets
 import time
 from functools import wraps
 
+import pandas as pd
 import requests
 from flask import Blueprint, current_app, jsonify, render_template, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy import func
-from werkzeug.utils import secure_filename
-import uuid
 
 from app import db
 from app.models import (
@@ -22,16 +21,13 @@ from app.models import (
     User,
     WishlistItem,
 )
+from app.services.recommender import ContentBasedRecommender
+from app.services.storage import upload_media_file
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 dashboard_bp = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 
-ALLOWED_IMAGE_EXT = {"png", "jpg", "jpeg", "webp", "gif"}
 ALLOWED_ORDER_STATUSES = {"Pending", "Diproses", "Dikirim", "Selesai", "Dibatalkan"}
-
-
-def is_allowed_image(filename):
-    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_IMAGE_EXT
 
 
 def _get_staff_user():
@@ -96,6 +92,7 @@ def _build_stats_payload(current_staff, is_admin):
 
     if is_admin:
         total_orders = Order.query.count()
+        pending_orders = Order.query.filter(func.lower(Order.status) == "pending").count()
         rev_sum = (
             db.session.query(func.coalesce(func.sum(Order.total), 0))
             .filter(func.lower(Order.status) != "dibatalkan")
@@ -127,6 +124,11 @@ def _build_stats_payload(current_staff, is_admin):
             .distinct()
         )
         total_orders = seller_order_ids_q.count()
+        pending_orders = (
+            db.session.query(Order.id)
+            .filter(Order.id.in_(seller_order_ids_q), func.lower(Order.status) == "pending")
+            .count()
+        )
 
         rev_sum = (
             db.session.query(
@@ -194,6 +196,7 @@ def _build_stats_payload(current_staff, is_admin):
         "scope": "global" if is_admin else "seller",
         "total_revenue": total_revenue,
         "total_orders": total_orders,
+        "pending_orders": pending_orders,
         "total_products": total_products,
         "ctr_percentage": ctr_percentage,
         "total_views": views_count,
@@ -204,7 +207,6 @@ def _build_stats_payload(current_staff, is_admin):
     }
 
 
-# --- STATISTIK TOKO ---
 @admin_bp.route("/stats", methods=["GET"])
 @admin_or_seller_required
 def get_admin_stats(current_staff, is_admin):
@@ -214,7 +216,6 @@ def get_admin_stats(current_staff, is_admin):
     }), 200
 
 
-# --- KELOLA PRODUK (LIST, SEARCH, PAGINATION) ---
 @admin_bp.route("/products", methods=["GET"])
 @admin_or_seller_required
 def get_admin_products(current_staff, is_admin):
@@ -263,23 +264,16 @@ def upload_product_image(current_staff, is_admin):
     if "image" not in request.files:
         return jsonify({"error": "File gambar tidak ditemukan"}), 400
 
-    file = request.files["image"]
-    if not file or not file.filename:
-        return jsonify({"error": "Nama file kosong"}), 400
-
-    if not is_allowed_image(file.filename):
-        return jsonify({"error": "Format file harus JPG, PNG, WEBP, atau GIF"}), 400
-
-    ext = secure_filename(file.filename).rsplit(".", 1)[1].lower()
-    fname = f"prod_{uuid.uuid4().hex[:12]}.{ext}"
-    upload_dir = os.path.join(current_app.root_path, "static", "uploads", "products")
-    os.makedirs(upload_dir, exist_ok=True)
-    file.save(os.path.join(upload_dir, fname))
-
-    return jsonify({
-        "message": "Foto produk berhasil diunggah!",
-        "image_url": f"/static/uploads/products/{fname}",
-    }), 201
+    try:
+        uploaded = upload_media_file(request.files["image"], folder="products", allow_video=False)
+        return jsonify({
+            "message": "Foto produk berhasil diunggah!",
+            "image_url": uploaded["url"],
+        }), 201
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+    except Exception as exc:
+        return jsonify({"error": f"Gagal mengunggah gambar: {exc}"}), 500
 
 
 @admin_bp.route("/products", methods=["POST"])
@@ -400,7 +394,6 @@ def delete_admin_product(product_id, current_staff, is_admin):
         return jsonify({"error": str(exc)}), 500
 
 
-# --- MANAJEMEN PESANAN MASUK ---
 @admin_bp.route("/orders", methods=["GET"])
 @admin_or_seller_required
 def get_admin_orders(current_staff, is_admin):
@@ -516,7 +509,6 @@ def update_admin_order_status(order_id, current_staff, is_admin):
         return jsonify({"error": str(exc)}), 500
 
 
-# --- MANAJEMEN KODE PROMO (KHUSUS ADMIN) ---
 @admin_bp.route("/promos", methods=["GET"])
 @admin_only_required
 def list_promos(current_staff):
@@ -569,24 +561,51 @@ def toggle_promo(promo_id, current_staff):
     return jsonify({"message": "Status promo diperbarui", "data": promo.to_dict()}), 200
 
 
-# --- TRIGGER RETRAIN AI SERVICE ---
 @admin_bp.route("/ai/retrain", methods=["POST"])
 @admin_or_seller_required
 def trigger_ai_retrain(current_staff, is_admin):
-    ai_base = (current_app.config.get("AI_SERVICE_URL") or os.getenv("AI_SERVICE_URL", "http://localhost:5001")).rstrip("/")
+    ai_base = (current_app.config.get("AI_SERVICE_URL") or os.getenv("AI_SERVICE_URL", "")).strip().rstrip("/")
+    if ai_base:
+        try:
+            res = requests.post(f"{ai_base}/recommend/retrain", timeout=20)
+            payload = res.json()
+            if res.status_code == 200:
+                return jsonify({"message": payload.get("msg", "Model AI berhasil dilatih ulang!")}), 200
+        except Exception:
+            pass
+
+    # Fallback langsung melatih model TF-IDF dari database Neon (aman di Vercel)
     try:
-        res = requests.post(f"{ai_base}/recommend/retrain", timeout=30)
-        payload = res.json()
-        if res.status_code != 200:
-            return jsonify({"error": payload.get("error", "Gagal melatih ulang model AI")}), res.status_code
-        return jsonify({"message": payload.get("msg", "Model AI berhasil dilatih ulang!")}), 200
+        products = Product.query.all()
+        if not products:
+            return jsonify({"error": "Belum ada produk untuk melatih model AI."}), 400
+
+        weights = {"view": 1.0, "click": 1.5, "wishlist": 2.0, "cart": 3.0, "purchase": 5.0}
+        pop_map = {}
+        for inter in Interaction.query.all():
+            pid = int(inter.product_id)
+            pop_map[pid] = pop_map.get(pid, 0.0) + weights.get((inter.type or "").lower(), 1.0)
+
+        rows = [
+            {
+                "id": int(p.id),
+                "name": p.name or "",
+                "category": p.category or "",
+                "description": p.description or "",
+                "rating": float(p.rating or 0),
+                "popularity_score": pop_map.get(int(p.id), 0.0),
+            }
+            for p in products
+        ]
+        rec = ContentBasedRecommender()
+        rec.fit(pd.DataFrame(rows))
+        model_path = "/tmp/tokopintar_model.pkl" if os.getenv("VERCEL") else "ai_service/models/model.pkl"
+        rec.save(model_path)
+        return jsonify({"message": f"Model AI berhasil dilatih ulang dengan {len(rows)} produk dari Neon!"}), 200
     except Exception as exc:
-        return jsonify({"error": f"AI Service tidak dapat dijangkau: {exc}"}), 502
+        return jsonify({"error": f"Gagal melatih ulang AI: {exc}"}), 500
 
 
-# ==========================================
-# DASHBOARD ALIASES (SESUAI DOKUMENTASI README)
-# ==========================================
 @dashboard_bp.route("/popular", methods=["GET"])
 @admin_or_seller_required
 def dashboard_popular(current_staff, is_admin):

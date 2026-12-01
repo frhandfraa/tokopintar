@@ -1,12 +1,10 @@
 import json
 import os
-import uuid
 from datetime import datetime
 
 from flask import Blueprint, current_app, jsonify, render_template, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy import func
-from werkzeug.utils import secure_filename
 
 from app import db
 from app.models import (
@@ -19,11 +17,9 @@ from app.models import (
     Review,
     User,
 )
+from app.services.storage import is_allowed_file, upload_media_file
 
 orders_bp = Blueprint("orders", __name__, url_prefix="/api/orders")
-
-ALLOWED_MEDIA_EXT = {"png", "jpg", "jpeg", "webp", "gif", "mp4", "webm", "mov", "ogg"}
-VIDEO_EXT = {"mp4", "webm", "mov", "ogg"}
 
 COURIER_OPTIONS = {
     "reguler": ("Reguler (2-3 Hari)", 12000.0),
@@ -32,10 +28,6 @@ COURIER_OPTIONS = {
     "pickup": ("Ambil di Toko", 0.0),
 }
 ALLOWED_SHIPPING_VALUES = {0.0, 8000.0, 12000.0, 25000.0}
-
-
-def is_allowed_media(filename):
-    return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_MEDIA_EXT
 
 
 def _load_legacy_review_media():
@@ -210,6 +202,7 @@ def checkout_order():
     try:
         subtotal = 0.0
         validated_items = []
+        grouped_qty = {}
 
         for item in items:
             raw_pid = item.get("product_id") or item.get("id")
@@ -221,12 +214,18 @@ def checkout_order():
 
             if qty <= 0:
                 continue
+            grouped_qty[pid] = grouped_qty.get(pid, 0) + qty
 
-            product = Product.query.get(pid)
+        # Urutkan product_id dan kunci baris di PostgreSQL Neon (anti-deadlock & anti-race condition)
+        for pid in sorted(grouped_qty.keys()):
+            qty = grouped_qty[pid]
+            product = db.session.query(Product).filter(Product.id == pid).with_for_update().first()
             if not product:
+                db.session.rollback()
                 return jsonify({"error": f"Produk #{pid} tidak ditemukan"}), 404
 
             if (product.stock or 0) < qty:
+                db.session.rollback()
                 return jsonify({
                     "error": f"Stok '{product.name}' tidak mencukupi (sisa {product.stock or 0})"
                 }), 400
@@ -236,6 +235,7 @@ def checkout_order():
             validated_items.append((product, qty, unit_price))
 
         if not validated_items:
+            db.session.rollback()
             return jsonify({"error": "Tidak ada item valid untuk diproses"}), 400
 
         courier_label, shipping_cost = resolve_shipping_cost(
@@ -247,6 +247,7 @@ def checkout_order():
             promo_code_raw, subtotal, shipping_cost
         )
         if promo_err:
+            db.session.rollback()
             return jsonify({"error": promo_err}), 400
 
         grand_total = max(0.0, subtotal + shipping_cost - discount)
@@ -289,7 +290,6 @@ def checkout_order():
                 )
             )
 
-        # Clean up purchased items from server-side cart
         if purchased_pids:
             CartItem.query.filter(
                 CartItem.user_id == user_id, CartItem.product_id.in_(purchased_pids)
@@ -357,7 +357,6 @@ def cancel_order(order_id):
     return jsonify({"message": "Pesanan berhasil dibatalkan dan stok produk telah dikembalikan."}), 200
 
 
-# --- API KIRIM ULASAN DENGAN BUKTI FOTO & VIDEO ---
 @orders_bp.route("/review", methods=["POST"])
 @jwt_required()
 def submit_review():
@@ -394,7 +393,6 @@ def submit_review():
     if not product:
         return jsonify({"error": "Produk tidak ditemukan"}), 404
 
-    # Verify user completed at least one purchase containing this product
     has_completed_order = (
         db.session.query(OrderItem.id)
         .join(Order, OrderItem.order_id == Order.id)
@@ -412,19 +410,13 @@ def submit_review():
 
     saved_media = []
     if uploaded_files:
-        upload_dir = os.path.join(current_app.root_path, "static", "uploads", "reviews")
-        os.makedirs(upload_dir, exist_ok=True)
-
         for file in uploaded_files[:5]:
-            if file and file.filename and is_allowed_media(file.filename):
-                ext = secure_filename(file.filename).rsplit(".", 1)[1].lower()
-                fname = f"rev_{product_id}_{uuid.uuid4().hex[:10]}.{ext}"
-                file.save(os.path.join(upload_dir, fname))
-                media_type = "video" if ext in VIDEO_EXT else "image"
-                saved_media.append({
-                    "type": media_type,
-                    "url": f"/static/uploads/reviews/{fname}",
-                })
+            if file and file.filename and is_allowed_file(file.filename, allow_video=True):
+                try:
+                    uploaded = upload_media_file(file, folder="reviews", allow_video=True)
+                    saved_media.append(uploaded)
+                except Exception as exc:
+                    current_app.logger.warning(f"Skip upload bukti ulasan: {exc}")
 
     final_comment = comment or "Produk sesuai deskripsi, pengiriman cepat!"
     review = Review(
@@ -439,7 +431,6 @@ def submit_review():
     db.session.add(review)
     db.session.flush()
 
-    # Recalculate accurate average rating from reviews
     avg_res = db.session.query(func.avg(Review.rating)).filter(
         Review.product_id == product_id
     ).scalar()
@@ -453,7 +444,6 @@ def submit_review():
     }), 201
 
 
-# --- API AMBIL ULASAN + BUKTI FOTO/VIDEO ---
 @orders_bp.route("/reviews/<product_id>", methods=["GET"])
 def get_product_reviews_with_media(product_id):
     try:

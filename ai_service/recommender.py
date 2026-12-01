@@ -35,18 +35,14 @@ class ContentBasedRecommender:
                 df[col] = ""
             df[col] = df[col].fillna("").astype(str)
 
-        # Weight name twice for stronger product title relevance
         df["content"] = (
             df["name"] + " " + df["name"] + " " + df["category"] + " " + df["description"]
         ).str.strip()
-
-        # Fallback if all text fields are blank
         df["content"] = df["content"].replace("", "produk umum")
 
         self.product_ids = [int(pid) for pid in df["id"].tolist()]
         self._rebuild_index()
 
-        # Store popularity baseline (interaction_score if provided, else rating)
         self.popularity_scores = {}
         has_pop = "popularity_score" in df.columns
         has_rating = "rating" in df.columns
@@ -91,25 +87,50 @@ class ContentBasedRecommender:
                 break
         return results
 
-    def recommend_for_user(self, product_ids, exclude_ids=None, top_n: int = 8):
+    def recommend_for_user(self, product_ids, exclude_ids=None, top_n: int = 8, weights=None):
+        """
+        Mendukung list product_ids maupun dict {product_id: bobot_interaksi}.
+        """
         if self.tfidf_matrix is None or not self.product_ids:
             return []
 
-        seed_indices = [
-            self._id_to_index[int(pid)]
-            for pid in (product_ids or [])
-            if int(pid) in self._id_to_index
-        ]
-        if not seed_indices:
+        weight_map = {}
+        if isinstance(product_ids, dict):
+            for k, v in product_ids.items():
+                if int(k) in self._id_to_index:
+                    weight_map[int(k)] = float(v)
+        else:
+            for pid in (product_ids or []):
+                ipid = int(pid)
+                if ipid in self._id_to_index:
+                    w = float(weights.get(ipid, 1.0)) if isinstance(weights, dict) else 1.0
+                    weight_map[ipid] = weight_map.get(ipid, 0.0) + w
+
+        if not weight_map:
             return self.recommend_popular(top_n=top_n)
 
         exclude_set = {int(pid) for pid in (exclude_ids or [])}
-        seed_set = {int(pid) for pid in (product_ids or [])}
+        seed_set = set(weight_map.keys())
 
-        user_profile = np.asarray(self.tfidf_matrix[seed_indices].mean(axis=0))
+        weighted_vecs = []
+        total_w = 0.0
+        for pid, w in weight_map.items():
+            idx = self._id_to_index[pid]
+            weighted_vecs.append(self.tfidf_matrix[idx].toarray() * w)
+            total_w += w
+
+        user_profile = np.sum(weighted_vecs, axis=0) / max(total_w, 1.0)
         sim_scores = cosine_similarity(user_profile, self.tfidf_matrix).flatten()
-        ranked_indices = sim_scores.argsort()[::-1]
 
+        max_pop = max(self.popularity_scores.values()) if self.popularity_scores else 1.0
+        max_pop = max(max_pop, 1.0)
+
+        blended_scores = np.array([
+            0.85 * float(sim_scores[i]) + 0.15 * (self.popularity_scores.get(int(self.product_ids[i]), 0.0) / max_pop)
+            for i in range(len(self.product_ids))
+        ])
+
+        ranked_indices = blended_scores.argsort()[::-1]
         results = []
         for i in ranked_indices:
             cand_id = int(self.product_ids[i])
@@ -117,7 +138,7 @@ class ContentBasedRecommender:
                 continue
             if cand_id in seed_set and len(self.product_ids) > len(seed_set) + top_n:
                 continue
-            results.append({"product_id": cand_id, "score": float(sim_scores[i])})
+            results.append({"product_id": cand_id, "score": float(blended_scores[i])})
             if len(results) >= top_n:
                 break
         return results
