@@ -1,7 +1,6 @@
 import os
 import pickle
 import numpy as np
-import pandas as pd
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -21,41 +20,41 @@ class ContentBasedRecommender:
     def _rebuild_index(self):
         self._id_to_index = {int(pid): idx for idx, pid in enumerate(self.product_ids)}
 
-    def fit(self, products: pd.DataFrame):
-        if products is None or products.empty:
+    def fit(self, products):
+        """Menerima list of dict maupun object mirip DataFrame."""
+        if products is None:
+            rows = []
+        elif hasattr(products, "to_dict"):
+            rows = products.to_dict(orient="records")
+        else:
+            rows = list(products)
+
+        if not rows:
             self.tfidf_matrix = None
             self.product_ids = []
             self._id_to_index = {}
             self.popularity_scores = {}
             return
 
-        df = products.copy()
-        for col in ("name", "category", "description"):
-            if col not in df.columns:
-                df[col] = ""
-            df[col] = df[col].fillna("").astype(str)
-
-        df["content"] = (
-            df["name"] + " " + df["name"] + " " + df["category"] + " " + df["description"]
-        ).str.strip()
-        df["content"] = df["content"].replace("", "produk umum")
-
-        self.product_ids = [int(pid) for pid in df["id"].tolist()]
-        self._rebuild_index()
-
+        contents = []
+        self.product_ids = []
         self.popularity_scores = {}
-        has_pop = "popularity_score" in df.columns
-        has_rating = "rating" in df.columns
-        for _, row in df.iterrows():
+
+        for row in rows:
             pid = int(row["id"])
-            score = 0.0
-            if has_pop:
-                score += float(row["popularity_score"] or 0)
-            if has_rating:
-                score += float(row["rating"] or 0)
+            name = str(row.get("name") or "").strip()
+            category = str(row.get("category") or "").strip()
+            desc = str(row.get("description") or "").strip()
+
+            text = f"{name} {name} {category} {desc}".strip() or "produk umum"
+            contents.append(text)
+            self.product_ids.append(pid)
+
+            score = float(row.get("popularity_score") or 0) + float(row.get("rating") or 0)
             self.popularity_scores[pid] = score
 
-        self.tfidf_matrix = self.vectorizer.fit_transform(df["content"])
+        self._rebuild_index()
+        self.tfidf_matrix = self.vectorizer.fit_transform(contents)
 
     def recommend(self, product_id: int, top_n: int = 5):
         if (
@@ -88,9 +87,6 @@ class ContentBasedRecommender:
         return results
 
     def recommend_for_user(self, product_ids, exclude_ids=None, top_n: int = 8, weights=None):
-        """
-        Mendukung list product_ids maupun dict {product_id: bobot_interaksi}.
-        """
         if self.tfidf_matrix is None or not self.product_ids:
             return []
 

@@ -3,7 +3,6 @@ import secrets
 import time
 from functools import wraps
 
-import pandas as pd
 import requests
 from flask import Blueprint, current_app, jsonify, render_template, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
@@ -597,7 +596,7 @@ def trigger_ai_retrain(current_staff, is_admin):
             for p in products
         ]
         rec = ContentBasedRecommender()
-        rec.fit(pd.DataFrame(rows))
+        rec.fit(rows)
         model_path = "/tmp/tokopintar_model.pkl" if os.getenv("VERCEL") else "ai_service/models/model.pkl"
         rec.save(model_path)
         return jsonify({"message": f"Model AI berhasil dilatih ulang dengan {len(rows)} produk dari Neon!"}), 200
