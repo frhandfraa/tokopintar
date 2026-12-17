@@ -20,8 +20,10 @@ from app.models import (
     User,
     WishlistItem,
 )
+from app.utils import push_notification
 from ai_service.recommender import ContentBasedRecommender
 from ai_service.storage import upload_media_file
+
 admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
 dashboard_bp = Blueprint("dashboard", __name__, url_prefix="/api/dashboard")
 
@@ -45,6 +47,7 @@ def admin_or_seller_required(fn):
         if not user:
             return jsonify({"error": "Akses ditolak. Khusus Admin atau Pedagang."}), 403
         return fn(*args, current_staff=user, is_admin=is_admin, **kwargs)
+
     return wrapper
 
 
@@ -56,6 +59,7 @@ def admin_only_required(fn):
         if not user or not is_admin:
             return jsonify({"error": "Akses ditolak. Khusus Admin."}), 403
         return fn(*args, current_staff=user, **kwargs)
+
     return wrapper
 
 
@@ -242,6 +246,7 @@ def get_admin_products(current_staff, is_admin):
             "stock": int(p.stock or 0),
             "image_url": p.image_url or "",
             "description": p.description or "",
+            "variants": getattr(p, "variants", None) or [],
         }
         for p in pagination.items
     ]
@@ -302,6 +307,8 @@ def create_admin_product(current_staff, is_admin):
             image_url=(data.get("image_url") or "").strip(),
             description=(data.get("description") or "").strip(),
         )
+        if hasattr(product, "variants") and "variants" in data:
+            product.variants = data.get("variants") or []
         db.session.add(product)
         db.session.commit()
         return jsonify({"message": "Produk berhasil ditambahkan!", "id": str(product.id)}), 201
@@ -348,6 +355,8 @@ def update_admin_product(product_id, current_staff, is_admin):
             product.image_url = str(data["image_url"]).strip()
         if "description" in data and data["description"] is not None:
             product.description = str(data["description"]).strip()
+        if hasattr(product, "variants") and "variants" in data:
+            product.variants = data.get("variants") or []
 
         db.session.commit()
         return jsonify({"message": "Produk berhasil diperbarui!"}), 200
@@ -436,6 +445,7 @@ def get_admin_orders(current_staff, is_admin):
                 "product_id": str(item.product_id),
                 "name": prod.name if prod else f"Produk #{item.product_id}",
                 "image_url": prod.image_url if prod else "",
+                "variant_label": getattr(item, "variant_label", "") or "",
                 "qty": qty,
                 "price": unit_price,
                 "subtotal": line_sub,
@@ -453,9 +463,11 @@ def get_admin_orders(current_staff, is_admin):
             "total": float(o.total or 0) if is_admin else seller_subtotal,
             "date": created_str,
             "status": o.status or "Pending",
+            "payment_status": getattr(o, "payment_status", None) or "unpaid",
             "shipping_address": o.shipping_address or "Alamat belum dicantumkan",
             "payment_method": o.payment_method or "Transfer Bank / E-Wallet",
             "tracking_number": o.tracking_number or f"TP-{100000 + o.id}",
+            "shipment_proof_url": getattr(o, "shipment_proof_url", None) or "",
             "items": items_list,
         })
 
@@ -500,7 +512,20 @@ def update_admin_order_status(order_id, current_staff, is_admin):
                     prod.stock = int(prod.stock or 0) + int(item.quantity or 0)
 
         order.status = new_status
+        if "tracking_number" in data and data["tracking_number"] is not None:
+            order.tracking_number = str(data["tracking_number"]).strip()
+        if hasattr(order, "shipment_proof_url") and "shipment_proof_url" in data and data["shipment_proof_url"] is not None:
+            order.shipment_proof_url = str(data["shipment_proof_url"]).strip()
+        if hasattr(order, "payment_status") and "payment_status" in data and data["payment_status"] is not None:
+            order.payment_status = str(data["payment_status"]).strip()
+
         db.session.commit()
+        push_notification(
+            order.user_id,
+            f"Pesanan #{order_id} {new_status}",
+            f"Status pesanan Anda diperbarui menjadi {new_status}.",
+            link="/api/orders/view",
+        )
         return jsonify({"message": f"Status pesanan #{order_id} diubah menjadi {new_status}"}), 200
     except Exception as exc:
         db.session.rollback()

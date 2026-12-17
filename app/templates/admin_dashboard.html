@@ -1,840 +1,915 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Dashboard Pedagang - TokoPintar</title>
-    <link href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&display=swap" rel="stylesheet">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css">
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <style>
-        :root { --primary-color: #03AC0E; --bg-color: #F7F7F7; --text-dark: #212121; --sidebar-bg: #1e293b; }
-        body { font-family: 'Open Sans', sans-serif; background-color: var(--bg-color); color: var(--text-dark); overflow-x: hidden; }
-        .sidebar { height: 100vh; width: 250px; position: fixed; top: 0; left: 0; background-color: var(--sidebar-bg); padding-top: 20px; color: white; z-index: 1000; }
-        .sidebar h4 { text-align: center; color: var(--primary-color); font-weight: 700; margin-bottom: 5px; }
-        .seller-info { text-align: center; font-size: 0.8rem; color: #94a3b8; margin-bottom: 30px; padding: 0 15px; }
-        .sidebar a { padding: 15px 25px; text-decoration: none; font-size: 1rem; color: #cbd5e1; display: block; transition: 0.3s; cursor: pointer;}
-        .sidebar a:hover, .sidebar a.active { background-color: #334155; color: white; border-left: 4px solid var(--primary-color); }
-        .sidebar a i { margin-right: 10px; }
-        .main-content { margin-left: 250px; padding: 30px; }
-        .stat-card { border-radius: 12px; border: none; color: white; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
-        .bg-gradient-green { background: linear-gradient(135deg, #03AC0E, #027A0A); }
-        .bg-gradient-blue { background: linear-gradient(135deg, #3b82f6, #1d4ed8); }
-        .bg-gradient-orange { background: linear-gradient(135deg, #f59e0b, #b45309); }
-        .bg-gradient-red { background: linear-gradient(135deg, #ef4444, #b91c1c); }
-        .card-table { border-radius: 12px; border: none; box-shadow: 0 4px 15px rgba(0,0,0,0.05); }
-        .table th { color: #64748b; font-weight: 600; border-bottom: 2px solid #e2e8f0; }
-        .badge-low-stock { background-color: #fee2e2; color: #ef4444; font-weight: 700; }
-        .pagination .page-link { color: var(--text-dark); border: 1px solid #E0E0E0; margin: 0 3px; border-radius: 6px; font-size: 0.85rem; font-weight: 600; padding: 6px 12px; }
-        .pagination .page-item.active .page-link { background-color: var(--primary-color); border-color: var(--primary-color); color: white; }
-        .pagination .page-item.disabled .page-link { color: #adb5bd; background-color: #f8f9fa; }
-        .quick-stock-input { width: 75px; text-align: center; font-weight: 600; }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard Admin & Penjual - TokoPintar</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --tp-green: #03ac0e;
+      --tp-green-dark: #028a0b;
+      --tp-bg: #f4f6f9;
+      --tp-sidebar: #1e293b;
+    }
+    body {
+      background-color: var(--tp-bg);
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      margin: 0;
+    }
+    .sidebar {
+      width: 250px;
+      min-height: 100vh;
+      background-color: var(--tp-sidebar);
+      color: #fff;
+      position: fixed;
+      top: 0;
+      left: 0;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+    }
+    .sidebar .brand {
+      padding: 1.25rem 1.5rem;
+      font-size: 1.25rem;
+      font-weight: 700;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      color: #fff;
+      text-decoration: none;
+    }
+    .sidebar .brand span { color: #22c55e; }
+    .sidebar a.nav-link-item {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.85rem 1.5rem;
+      color: #cbd5e1;
+      text-decoration: none;
+      cursor: pointer;
+      transition: all 0.2s;
+      border-left: 3px solid transparent;
+    }
+    .sidebar a.nav-link-item:hover,
+    .sidebar a.nav-link-item.active {
+      background-color: rgba(255,255,255,0.08);
+      color: #fff;
+      border-left-color: #22c55e;
+    }
+    .main-content {
+      margin-left: 250px;
+      padding: 1.5rem 2rem;
+    }
+    .stat-card {
+      border: none;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+      background: #fff;
+    }
+    .card-table {
+      border: none;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+      background: #fff;
+    }
+    .prod-thumb {
+      width: 48px;
+      height: 48px;
+      object-fit: cover;
+      border-radius: 8px;
+      border: 1px solid #e2e8f0;
+    }
+    @media (max-width: 768px) {
+      .sidebar { position: relative; width: 100%; min-height: auto; }
+      .main-content { margin-left: 0; padding: 1rem; }
+    }
+  </style>
 </head>
 <body>
 
-    <div class="sidebar">
-        <h4><i class="bi bi-shop"></i> TokoPintar</h4>
-        <div class="seller-info">
-            Login sebagai:<br><strong class="text-white" id="seller-name">Memuat...</strong>
+  <!-- SIDEBAR -->
+  <div class="sidebar">
+    <a href="/" class="brand">
+      <i class="bi bi-bag-check-fill me-1"></i> Toko<span>Pintar</span>
+    </a>
+    <div class="px-3 py-2 text-uppercase small text-secondary fw-semibold">Menu Utama</div>
+    <a class="nav-link-item active" onclick="switchTab('ringkasan')" id="tab-link-ringkasan">
+      <i class="bi bi-speedometer2"></i> Ringkasan & Statistik
+    </a>
+    <a class="nav-link-item" onclick="switchTab('produk')" id="tab-link-produk">
+      <i class="bi bi-box-seam"></i> Manajemen Produk
+    </a>
+    <a class="nav-link-item" onclick="switchTab('pesanan')" id="tab-link-pesanan">
+      <i class="bi bi-receipt"></i> Pesanan Masuk
+    </a>
+    <a class="nav-link-item" onclick="switchTab('komplain')" id="tab-link-komplain">
+      <i class="bi bi-exclamation-diamond"></i> Komplain &amp; Retur
+    </a>
+    <a class="nav-link-item" onclick="switchTab('promo')" id="tab-link-promo">
+      <i class="bi bi-ticket-perforated"></i> Kode Promo
+    </a>
+    <div class="mt-auto p-3 border-top border-secondary border-opacity-25">
+      <div class="small text-secondary mb-2" id="staff-info">Memuat akun...</div>
+      <a href="/" class="btn btn-outline-light btn-sm w-100 mb-2">
+        <i class="bi bi-house"></i> Ke Beranda
+      </a>
+      <button onclick="logout()" class="btn btn-danger btn-sm w-100">
+        <i class="bi bi-box-arrow-right"></i> Keluar
+      </button>
+    </div>
+  </div>
+
+  <!-- MAIN CONTENT -->
+  <div class="main-content">
+
+    <!-- TAB 1: RINGKASAN -->
+    <div id="tab-ringkasan">
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <div>
+          <h3 class="fw-bold mb-0">Ringkasan Dashboard</h3>
+          <small class="text-muted" id="stats-scope-label">Memuat statistik...</small>
         </div>
-        <a onclick="switchTab('ringkasan')" class="active" id="tab-link-ringkasan"><i class="bi bi-speedometer2"></i> Ringkasan Toko</a>
-        <a onclick="switchTab('kelola')" id="tab-link-kelola"><i class="bi bi-box-seam"></i> Kelola Produk</a>
-        <a onclick="switchTab('pesanan')" id="tab-link-pesanan"><i class="bi bi-receipt"></i> Pesanan Masuk</a>
-        <a onclick="switchTab('promo')" id="tab-link-promo" class="d-none"><i class="bi bi-ticket-perforated"></i> Kode Promo</a>
-        <a href="#" id="store-link" target="_blank"><i class="bi bi-display"></i> Lihat Etalase Toko</a>
-        <a onclick="logout()" class="text-danger mt-5"><i class="bi bi-box-arrow-right"></i> Logout</a>
+        <div class="d-flex gap-2">
+          <button class="btn btn-outline-primary btn-sm" onclick="exportOrdersCSV()">
+            <i class="bi bi-download me-1"></i> Export Pesanan CSV
+          </button>
+          <button class="btn btn-warning btn-sm fw-semibold" onclick="retrainAI()" id="btn-retrain">
+            <i class="bi bi-cpu me-1"></i> Latih Ulang AI
+          </button>
+          <button class="btn btn-success btn-sm" onclick="loadStats()">
+            <i class="bi bi-arrow-clockwise"></i> Refresh
+          </button>
+        </div>
+      </div>
+
+      <div class="row g-3 mb-4">
+        <div class="col-md-3 col-sm-6">
+          <div class="card stat-card p-3">
+            <div class="text-muted small">Total Pendapatan</div>
+            <h4 class="fw-bold text-success mb-0 mt-1" id="stat-revenue">Rp 0</h4>
+          </div>
+        </div>
+        <div class="col-md-3 col-sm-6">
+          <div class="card stat-card p-3">
+            <div class="text-muted small">Total Pesanan</div>
+            <h4 class="fw-bold mb-0 mt-1" id="stat-orders">0</h4>
+            <small class="text-warning fw-semibold" id="stat-pending">0 pending</small>
+          </div>
+        </div>
+        <div class="col-md-3 col-sm-6">
+          <div class="card stat-card p-3">
+            <div class="text-muted small">Total Produk</div>
+            <h4 class="fw-bold mb-0 mt-1" id="stat-products">0</h4>
+          </div>
+        </div>
+        <div class="col-md-3 col-sm-6">
+          <div class="card stat-card p-3">
+            <div class="text-muted small">CTR Rekomendasi AI</div>
+            <h4 class="fw-bold text-primary mb-0 mt-1" id="stat-ctr">0%</h4>
+            <small class="text-muted" id="stat-interactions">0 views / 0 clicks</small>
+          </div>
+        </div>
+      </div>
+
+      <div class="row g-3">
+        <div class="col-lg-7">
+          <div class="card stat-card p-3 h-100">
+            <h6 class="fw-bold mb-3"><i class="bi bi-bar-chart-fill text-success me-1"></i> Produk Terlaris</h6>
+            <canvas id="topProductsChart" height="140"></canvas>
+          </div>
+        </div>
+        <div class="col-lg-5">
+          <div class="card stat-card p-3 h-100">
+            <h6 class="fw-bold mb-3"><i class="bi bi-exclamation-triangle-fill text-warning me-1"></i> Peringatan Stok Menipis (&le; 5)</h6>
+            <div class="table-responsive" style="max-height: 260px;">
+              <table class="table table-sm align-middle mb-0">
+                <thead>
+                  <tr><th>Produk</th><th class="text-end">Stok</th></tr>
+                </thead>
+                <tbody id="low-stock-body">
+                  <tr><td colspan="2" class="text-muted text-center py-3">Memuat...</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
-    <div class="main-content">
-        <!-- TAB 1: RINGKASAN -->
-        <div id="tab-ringkasan">
-            <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-                <h3 class="fw-bold mb-0">Ringkasan Toko Anda</h3>
-                <div class="d-flex gap-2">
-                    <button class="btn btn-primary btn-sm fw-semibold" id="btn-retrain-ai" onclick="retrainAiModel()"><i class="bi bi-cpu me-1"></i> Latih Ulang AI</button>
-                    <button class="btn btn-outline-success btn-sm" onclick="loadStats()"><i class="bi bi-arrow-clockwise"></i> Refresh Data</button>
-                </div>
-            </div>
-            <div class="row g-4 mb-4">
-                <div class="col-md-3"><div class="card stat-card bg-gradient-green p-4"><h6 class="text-white-50">Total Pendapatan</h6><h3 class="fw-bold mb-0" id="stat-revenue">Rp 0</h3></div></div>
-                <div class="col-md-3"><div class="card stat-card bg-gradient-blue p-4"><h6 class="text-white-50">Total Pesanan</h6><h3 class="fw-bold mb-0" id="stat-orders">0</h3></div></div>
-                <div class="col-md-3"><div class="card stat-card bg-gradient-orange p-4"><h6 class="text-white-50">Produk Terdaftar</h6><h3 class="fw-bold mb-0" id="stat-products">0</h3></div></div>
-                <div class="col-md-3"><div class="card stat-card bg-gradient-red p-4"><h6 class="text-white-50">AI CTR (Click Rate)</h6><h3 class="fw-bold mb-0" id="stat-ctr">0%</h3></div></div>
-            </div>
-            <div class="row g-4">
-                <div class="col-lg-6">
-                    <div class="card card-table h-100">
-                        <div class="card-header bg-white border-0 pt-4 pb-0"><h5 class="fw-bold"><i class="bi bi-exclamation-triangle-fill text-warning me-2"></i> Peringatan Stok Menipis</h5></div>
-                        <div class="card-body"><div class="table-responsive" style="max-height: 300px; overflow-y: auto;"><table class="table table-hover align-middle"><thead><tr><th>Nama Produk</th><th>Stok</th></tr></thead><tbody id="low-stock-table"></tbody></table></div></div>
-                    </div>
-                </div>
-                <div class="col-lg-6">
-                    <div class="card card-table h-100">
-                        <div class="card-header bg-white border-0 pt-4 pb-0"><h5 class="fw-bold"><i class="bi bi-graph-up-arrow text-success me-2"></i> 5 Produk Terlaris</h5></div>
-                        <div class="card-body"><canvas id="topProductsChart" height="200"></canvas></div>
-                    </div>
-                </div>
-            </div>
-        </div>
+    <!-- TAB 2: PRODUK -->
+    <div id="tab-produk" class="d-none">
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <h3 class="fw-bold mb-0">Manajemen Produk</h3>
+        <button class="btn btn-success btn-sm" onclick="openProductModal()">
+          <i class="bi bi-plus-lg me-1"></i> Tambah Produk
+        </button>
+      </div>
 
-        <!-- TAB 2: KELOLA PRODUK -->
-        <div id="tab-kelola" style="display: none;">
-            <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-                <h3 class="fw-bold mb-0">Kelola Produk</h3>
-                <div class="d-flex gap-2">
-                    <input type="text" id="admin-search-product" class="form-control form-control-sm" style="width: 240px;" placeholder="Cari nama produk..." oninput="searchAdminProducts()">
-                    <button class="btn btn-success btn-sm fw-bold px-3" onclick="openAddModal()"><i class="bi bi-plus-circle me-1"></i> Tambah Produk Baru</button>
-                </div>
+      <div class="card card-table p-3">
+        <div class="row mb-3">
+          <div class="col-md-5">
+            <div class="input-group input-group-sm">
+              <input type="text" class="form-control" id="search-product" placeholder="Cari nama produk..." onkeydown="if(event.key==='Enter') loadProducts(1)" />
+              <button class="btn btn-outline-success" onclick="loadProducts(1)"><i class="bi bi-search"></i></button>
             </div>
-            <div class="card card-table">
-                <div class="card-body">
-                    <div class="table-responsive">
-                        <table class="table table-hover align-middle">
-                            <thead><tr><th>ID</th><th>Foto</th><th>Nama Produk</th><th>Kategori</th><th>Harga</th><th>Stok (Ubah Cepat)</th><th>Aksi</th></tr></thead>
-                            <tbody id="admin-product-table"></tbody>
-                        </table>
-                    </div>
-                    <nav class="mt-3 d-flex justify-content-center"><ul class="pagination pagination-sm" id="admin-pagination"></ul></nav>
-                </div>
-            </div>
+          </div>
         </div>
-
-        <!-- TAB 3: PESANAN MASUK -->
-        <div id="tab-pesanan" style="display: none;">
-            <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-                <h3 class="fw-bold mb-0">Manajemen Pesanan</h3>
-                <div class="d-flex gap-2">
-                    <select id="admin-order-status-filter" class="form-select form-select-sm" style="width: 170px;" onchange="loadOrders(1)">
-                        <option value="all">Semua Status</option>
-                        <option value="pending">Pending</option>
-                        <option value="diproses">Diproses</option>
-                        <option value="dikirim">Dikirim</option>
-                        <option value="selesai">Selesai</option>
-                        <option value="dibatalkan">Dibatalkan</option>
-                    </select>
-                    <button class="btn btn-outline-success btn-sm" onclick="loadOrders(orderCurrentPage)"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
-                </div>
-            </div>
-            <div class="card card-table">
-                <div class="card-body">
-                    <div class="table-responsive">
-                        <table class="table table-hover align-middle">
-                            <thead>
-                                <tr>
-                                    <th>Order ID</th>
-                                    <th>Pembeli</th>
-                                    <th>Total</th>
-                                    <th>Tanggal</th>
-                                    <th>Status</th>
-                                    <th>Ubah Status</th>
-                                    <th>Detail</th>
-                                </tr>
-                            </thead>
-                            <tbody id="admin-orders-table"></tbody>
-                        </table>
-                    </div>
-                    <nav class="mt-3 d-flex justify-content-center"><ul class="pagination pagination-sm" id="order-pagination"></ul></nav>
-                </div>
-            </div>
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Produk</th>
+                <th>Kategori</th>
+                <th>Harga</th>
+                <th>Stok</th>
+                <th>Varian</th>
+                <th class="text-end">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="products-table-body">
+              <tr><td colspan="6" class="text-center text-muted py-4">Memuat produk...</td></tr>
+            </tbody>
+          </table>
         </div>
-
-        <!-- TAB 4: KELOLA KODE PROMO (ADMIN) -->
-        <div id="tab-promo" style="display: none;">
-            <div class="d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-                <h3 class="fw-bold mb-0">Kelola Kode Promo</h3>
-            </div>
-            <div class="card card-table mb-4">
-                <div class="card-body">
-                    <h6 class="fw-bold mb-3">Tambah Promo Baru</h6>
-                    <form class="row g-2 align-items-end" onsubmit="createPromoCode(event)">
-                        <div class="col-md-2"><label class="form-label small">Kode</label><input type="text" id="promo-code" class="form-control form-control-sm text-uppercase" placeholder="DISKON20" required></div>
-                        <div class="col-md-2"><label class="form-label small">Tipe</label><select id="promo-type" class="form-select form-select-sm"><option value="percent">Persen (%)</option><option value="fixed">Potongan (Rp)</option><option value="shipping">Ongkir (Rp)</option></select></div>
-                        <div class="col-md-2"><label class="form-label small">Nilai</label><input type="number" id="promo-value" class="form-control form-control-sm" min="1" required></div>
-                        <div class="col-md-2"><label class="form-label small">Min. Belanja</label><input type="number" id="promo-min" class="form-control form-control-sm" value="0" min="0"></div>
-                        <div class="col-md-3"><label class="form-label small">Deskripsi</label><input type="text" id="promo-desc" class="form-control form-control-sm" placeholder="Keterangan promo"></div>
-                        <div class="col-md-1"><button type="submit" class="btn btn-success btn-sm w-100 fw-bold">Buat</button></div>
-                    </form>
-                </div>
-            </div>
-            <div class="card card-table">
-                <div class="card-body">
-                    <div class="table-responsive">
-                        <table class="table table-hover align-middle">
-                            <thead><tr><th>Kode</th><th>Tipe</th><th>Nilai</th><th>Min. Belanja</th><th>Status</th><th>Aksi</th></tr></thead>
-                            <tbody id="admin-promos-table"></tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
+        <div class="d-flex justify-content-between align-items-center mt-3">
+          <small class="text-muted" id="products-meta">-</small>
+          <div class="btn-group btn-group-sm" id="products-pagination"></div>
         </div>
+      </div>
     </div>
 
-    <!-- MODAL PRODUK -->
-    <div class="modal fade" id="productModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg">
-            <div class="modal-content">
-                <div class="modal-header"><h5 class="modal-title fw-bold" id="modalTitle">Tambah Produk Baru</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
-                <div class="modal-body">
-                    <form id="productForm">
-                        <input type="hidden" id="productId">
-                        <div class="row">
-                            <div class="col-md-8 mb-3"><label class="form-label">Nama Produk</label><input type="text" class="form-control" id="productName" required></div>
-                            <div class="col-md-4 mb-3"><label class="form-label">Kategori</label><input type="text" class="form-control" id="productCategory"></div>
-                        </div>
-                        <div class="row">
-                            <div class="col-md-6 mb-3"><label class="form-label">Harga (Rp)</label><input type="number" class="form-control" id="productPrice" required></div>
-                            <div class="col-md-6 mb-3"><label class="form-label">Stok</label><input type="number" class="form-control" id="productStock" required></div>
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label fw-semibold">Foto Produk (Upload File Gambar atau Tempel URL)</label>
-                            <div class="d-flex align-items-center gap-3">
-                                <img id="productImagePreview" src="https://via.placeholder.com/80?text=Foto" alt="Preview" style="width: 80px; height: 80px; object-fit: cover; border-radius: 8px; border: 1px solid #cbd5e1;">
-                                <div class="flex-grow-1">
-                                    <input type="file" class="form-control form-control-sm mb-2" id="productImageFile" accept=".jpg,.jpeg,.png,.webp,.gif" onchange="handleProductImageUpload(this)">
-                                    <input type="text" class="form-control form-control-sm" id="productImage" placeholder="Atau tempel URL gambar: https://contoh.com/gambar.jpg" oninput="document.getElementById('productImagePreview').src = this.value || 'https://via.placeholder.com/80?text=Foto'">
-                                </div>
-                            </div>
-                        </div>
-                        <div class="mb-3">
-                            <label class="form-label">Deskripsi Produk</label>
-                            <textarea class="form-control" id="productDesc" rows="3"></textarea>
-                        </div>
-                    </form>
-                </div>
-                <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button><button type="button" class="btn btn-success" onclick="saveProduct()">Simpan</button></div>
-            </div>
+    <!-- TAB 3: PESANAN -->
+    <div id="tab-pesanan" class="d-none">
+      <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+        <h3 class="fw-bold mb-0">Pesanan Masuk</h3>
+        <div class="d-flex gap-2">
+          <select class="form-select form-select-sm" id="filter-order-status" onchange="loadOrders(1)" style="width: 160px;">
+            <option value="all">Semua Status</option>
+            <option value="pending">Pending</option>
+            <option value="diproses">Diproses</option>
+            <option value="dikirim">Dikirim</option>
+            <option value="selesai">Selesai</option>
+            <option value="dibatalkan">Dibatalkan</option>
+          </select>
+          <button class="btn btn-outline-primary btn-sm" onclick="exportOrdersCSV()">
+            <i class="bi bi-download"></i> CSV
+          </button>
+          <button class="btn btn-outline-success btn-sm" onclick="loadOrders(1)">
+            <i class="bi bi-arrow-clockwise"></i>
+          </button>
         </div>
+      </div>
+
+      <div class="card card-table p-3">
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Invoice & Tanggal</th>
+                <th>Pembeli</th>
+                <th>Item & Alamat</th>
+                <th>Total</th>
+                <th>Status & Resi</th>
+                <th class="text-end">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="orders-table-body">
+              <tr><td colspan="6" class="text-center text-muted py-4">Memuat pesanan...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="d-flex justify-content-between align-items-center mt-3">
+          <small class="text-muted" id="orders-meta">-</small>
+          <div class="btn-group btn-group-sm" id="orders-pagination"></div>
+        </div>
+      </div>
     </div>
 
-    <!-- MODAL DETAIL PEMESANAN -->
-    <div class="modal fade" id="orderDetailModal" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-lg modal-dialog-centered">
-            <div class="modal-content">
-                <div class="modal-header bg-light">
-                    <div>
-                        <h5 class="modal-title fw-bold mb-0" id="detail-order-title">Detail Pesanan #TRX-0</h5>
-                        <small class="text-muted" id="detail-order-invoice">INV/TP/2026/0000</small>
-                    </div>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                </div>
-                <div class="modal-body">
-                    <div class="row g-3 mb-3">
-                        <div class="col-md-6">
-                            <div class="p-3 rounded border bg-light h-100">
-                                <div class="small text-muted fw-semibold mb-1"><i class="bi bi-person-fill text-success"></i> Informasi Pembeli</div>
-                                <div class="fw-bold" id="detail-buyer-name">-</div>
-                                <div class="small text-muted" id="detail-buyer-email">-</div>
-                                <div class="small mt-2">Tanggal Order: <strong id="detail-order-date">-</strong></div>
-                            </div>
-                        </div>
-                        <div class="col-md-6">
-                            <div class="p-3 rounded border bg-light h-100">
-                                <div class="small text-muted fw-semibold mb-1"><i class="bi bi-credit-card-fill text-primary"></i> Pembayaran & Pengiriman</div>
-                                <div class="small">Metode: <strong id="detail-payment-method">-</strong></div>
-                                <div class="small">No. Resi: <span class="badge bg-secondary" id="detail-tracking-number">-</span></div>
-                                <div class="small mt-1">Status: <span id="detail-status-badge"></span></div>
-                            </div>
-                        </div>
-                        <div class="col-12">
-                            <div class="p-3 rounded border bg-light">
-                                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
-                                    <span class="small text-muted fw-semibold"><i class="bi bi-geo-alt-fill text-danger"></i> Alamat Tujuan Pengiriman</span>
-                                    <a href="#" id="detail-gmaps-link" target="_blank" class="badge bg-primary text-decoration-none d-none">
-                                        <i class="bi bi-map"></i> Buka Titik GPS di Google Maps
-                                    </a>
-                                </div>
-                                <div class="small text-dark" id="detail-shipping-address">-</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <h6 class="fw-bold mb-2">Daftar Produk Dipesan</h6>
-                    <div class="table-responsive border rounded">
-                        <table class="table table-sm align-middle mb-0">
-                            <thead class="table-light">
-                                <tr>
-                                    <th>Produk</th>
-                                    <th class="text-end">Harga Satuan</th>
-                                    <th class="text-center">Qty</th>
-                                    <th class="text-end">Subtotal</th>
-                                </tr>
-                            </thead>
-                            <tbody id="detail-order-items"></tbody>
-                            <tfoot class="table-light">
-                                <tr>
-                                    <td colspan="3" class="text-end fw-bold">Total Pembayaran</td>
-                                    <td class="text-end fw-bold text-success fs-6" id="detail-order-total">Rp 0</td>
-                                </tr>
-                            </tfoot>
-                        </table>
-                    </div>
-                </div>
-                <div class="modal-footer justify-content-between">
-                    <div class="d-flex align-items-center gap-2">
-                        <span class="small fw-semibold">Update Status:</span>
-                        <select class="form-select form-select-sm" style="width: 160px;" id="detail-status-select" onchange="updateOrderStatusFromModal(this.value)">
-                            <option value="Pending">Pending</option>
-                            <option value="Diproses">Diproses</option>
-                            <option value="Dikirim">Dikirim</option>
-                            <option value="Selesai">Selesai</option>
-                            <option value="Dibatalkan">Dibatalkan</option>
-                        </select>
-                    </div>
-                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Tutup</button>
-                </div>
-            </div>
+    <!-- TAB 4: KOMPLAIN & RETUR -->
+    <div id="tab-komplain" class="d-none">
+      <div class="d-flex justify-content-between align-items-center mb-4">
+        <h3 class="fw-bold mb-0">Komplain &amp; Retur Pesanan</h3>
+        <button class="btn btn-outline-success btn-sm" onclick="loadComplaints()">
+          <i class="bi bi-arrow-clockwise"></i> Refresh
+        </button>
+      </div>
+      <div class="card card-table p-3">
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Pesanan</th>
+                <th>Pembeli</th>
+                <th>Alasan</th>
+                <th>Bukti</th>
+                <th>Status</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="complaints-table-body">
+              <tr><td colspan="6" class="text-center text-muted py-4">Memuat data komplain...</td></tr>
+            </tbody>
+          </table>
         </div>
+      </div>
     </div>
 
-    <!-- TOAST NOTIFIKASI -->
-    <div class="toast-container position-fixed bottom-0 end-0 p-3">
-        <div id="adminToast" class="toast align-items-center text-white bg-success border-0" role="alert">
-            <div class="d-flex">
-                <div class="toast-body" id="admin-toast-msg">Berhasil!</div>
-                <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
-            </div>
+    <!-- TAB 5: PROMO -->
+    <div id="tab-promo" class="d-none">
+      <div class="d-flex justify-content-between align-items-center mb-4">
+        <h3 class="fw-bold mb-0">Manajemen Kode Promo</h3>
+        <button class="btn btn-success btn-sm" data-bs-toggle="modal" data-bs-target="#promoModal">
+          <i class="bi bi-plus-lg me-1"></i> Buat Promo
+        </button>
+      </div>
+      <div class="card card-table p-3">
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead>
+              <tr>
+                <th>Kode</th>
+                <th>Tipe</th>
+                <th>Nilai</th>
+                <th>Min. Belanja</th>
+                <th>Status</th>
+                <th class="text-end">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="promos-table-body">
+              <tr><td colspan="6" class="text-center text-muted py-4">Memuat promo...</td></tr>
+            </tbody>
+          </table>
         </div>
+      </div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="/static/js/common.js"></script>
-    <script>
-        const esc = window.TokoPintar.escapeHtml;
-        let token = localStorage.getItem('token');
-        let role = localStorage.getItem('user_role');
-        let userName = localStorage.getItem('user_name');
-        let userId = localStorage.getItem('user_id');
+  </div>
 
-        const getHeaders = (isJson = true) => {
-            const headers = { 'Authorization': `Bearer ${token}` };
-            if (isJson) headers['Content-Type'] = 'application/json';
-            return headers;
-        };
+  <!-- MODAL TAMBAH / EDIT PRODUK -->
+  <div class="modal fade" id="productModal" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold" id="productModalTitle">Tambah Produk</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" id="prod-id" />
+          <div class="row g-3">
+            <div class="col-md-8">
+              <label class="form-label fw-semibold">Nama Produk *</label>
+              <input type="text" class="form-control" id="prod-name" required />
+            </div>
+            <div class="col-md-4">
+              <label class="form-label fw-semibold">Kategori</label>
+              <input type="text" class="form-control" id="prod-category" value="Umum" />
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Harga (Rp) *</label>
+              <input type="number" class="form-control" id="prod-price" min="0" required />
+            </div>
+            <div class="col-md-6">
+              <label class="form-label fw-semibold">Stok *</label>
+              <input type="number" class="form-control" id="prod-stock" min="0" required />
+            </div>
+            <div class="col-12">
+              <label class="form-label fw-semibold">Upload Foto Produk</label>
+              <div class="input-group">
+                <input type="file" class="form-control" id="prod-image-file" accept="image/*" />
+                <button class="btn btn-outline-secondary" type="button" onclick="uploadProductImage()">Upload</button>
+              </div>
+              <input type="text" class="form-control form-control-sm mt-2" id="prod-image-url" placeholder="Atau tempel URL gambar..." />
+            </div>
+            <div class="col-12">
+              <label class="form-label fw-semibold">Deskripsi</label>
+              <textarea class="form-control" id="prod-description" rows="3"></textarea>
+            </div>
+            <div class="col-12">
+              <label class="form-label fw-semibold">Varian Produk (Opsional, pisahkan koma)</label>
+              <input type="text" class="form-control" id="prod-variants" placeholder="Contoh: Merah - L, Hitam - XL" />
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+          <button type="button" class="btn btn-success" onclick="saveProduct()">Simpan Produk</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
-        let isRedirecting401 = false;
-        function handleUnauthorized() {
-            if (isRedirecting401) return;
-            isRedirecting401 = true;
-            localStorage.clear();
-            alert("Sesi login Anda telah berakhir (401 Unauthorized). Silakan masuk kembali.");
-            window.location.href = '/api/auth/view/login';
+  <!-- MODAL BUAT PROMO -->
+  <div class="modal fade" id="promoModal" tabindex="-1">
+    <div class="modal-dialog">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h5 class="modal-title fw-bold">Buat Kode Promo Baru</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="mb-2">
+            <label class="form-label fw-semibold">Kode Promo</label>
+            <input type="text" class="form-control text-uppercase" id="promo-code" placeholder="CONTOH: HEMAT10" />
+          </div>
+          <div class="mb-2">
+            <label class="form-label fw-semibold">Deskripsi</label>
+            <input type="text" class="form-control" id="promo-desc" />
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-6">
+              <label class="form-label fw-semibold">Tipe Diskon</label>
+              <select class="form-select" id="promo-type">
+                <option value="percent">Persen (%)</option>
+                <option value="fixed">Nominal (Rp)</option>
+                <option value="shipping">Gratis Ongkir</option>
+              </select>
+            </div>
+            <div class="col-6">
+              <label class="form-label fw-semibold">Nilai</label>
+              <input type="number" class="form-control" id="promo-value" min="0" value="10" />
+            </div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label fw-semibold">Min. Belanja (Rp)</label>
+              <input type="number" class="form-control" id="promo-min" min="0" value="0" />
+            </div>
+            <div class="col-6">
+              <label class="form-label fw-semibold">Maks. Diskon (Rp)</label>
+              <input type="number" class="form-control" id="promo-max" min="0" placeholder="Opsional" />
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Batal</button>
+          <button type="button" class="btn btn-success" onclick="savePromo()">Simpan Promo</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script>
+    const token = localStorage.getItem('token');
+    let topChartInstance = null;
+    let productModalInstance = null;
+    let promoModalInstance = null;
+    let cachedProducts = [];
+
+    function authHeaders(isJson = true) {
+      const h = { 'Authorization': `Bearer ${localStorage.getItem('token') || ''}` };
+      if (isJson) h['Content-Type'] = 'application/json';
+      return h;
+    }
+
+    function formatRp(num) {
+      return 'Rp ' + Number(num || 0).toLocaleString('id-ID');
+    }
+
+    function logout() {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+      window.location.href = '/';
+    }
+
+    function switchTab(tabName) {
+      const tabs = ['ringkasan', 'produk', 'pesanan', 'komplain', 'promo'];
+      tabs.forEach(t => {
+        const el = document.getElementById(`tab-${t}`);
+        const link = document.getElementById(`tab-link-${t}`);
+        if (el) el.classList.toggle('d-none', t !== tabName);
+        if (link) link.classList.toggle('active', t === tabName);
+      });
+      if (tabName === 'ringkasan') loadStats();
+      if (tabName === 'produk') loadProducts(1);
+      if (tabName === 'pesanan') loadOrders(1);
+      if (tabName === 'komplain') loadComplaints();
+      if (tabName === 'promo') loadPromos();
+    }
+
+    async function loadStats() {
+      try {
+        const res = await fetch('/api/admin/stats', { headers: authHeaders(false) });
+        if (res.status === 401 || res.status === 403) {
+          alert('Akses ditolak. Silakan login sebagai Admin atau Pedagang.');
+          window.location.href = '/';
+          return;
         }
+        const json = await res.json();
+        const d = json.data || {};
+        document.getElementById('stats-scope-label').textContent =
+          d.scope === 'global' ? 'Mode: Admin Global' : 'Mode: Toko Penjual';
+        document.getElementById('stat-revenue').textContent = formatRp(d.total_revenue);
+        document.getElementById('stat-orders').textContent = d.total_orders || 0;
+        document.getElementById('stat-pending').textContent = `${d.pending_orders || 0} pending`;
+        document.getElementById('stat-products').textContent = d.total_products || 0;
+        document.getElementById('stat-ctr').textContent = `${d.ctr_percentage || 0}%`;
+        document.getElementById('stat-interactions').textContent =
+          `${d.total_views || 0} views / ${d.total_clicks || 0} clicks`;
 
-        function authFetch(url, options = {}) {
-            return fetch(url, options).then(res => {
-                if (res.status === 401) {
-                    handleUnauthorized();
-                    throw new Error('Unauthorized (401)');
-                }
-                return res;
-            });
-        }
+        const lowBody = document.getElementById('low-stock-body');
+        const lowList = d.low_stock || [];
+        lowBody.innerHTML = lowList.length
+          ? lowList.map(p => `<tr><td>${p.name}</td><td class="text-end"><span class="badge ${p.stock === 0 ? 'bg-danger' : 'bg-warning text-dark'}">${p.stock}</span></td></tr>`).join('')
+          : '<tr><td colspan="2" class="text-muted text-center py-3">Semua stok aman.</td></tr>';
 
-        function logout() {
-            window.TokoPintar.logout('/api/products/view');
-        }
-
-        function showToast(msg, ok = true) {
-            const el = document.getElementById('adminToast');
-            document.getElementById('admin-toast-msg').innerText = msg;
-            el.classList.toggle('bg-success', ok);
-            el.classList.toggle('bg-danger', !ok);
-            new bootstrap.Toast(el).show();
-        }
-
-        let myChart = null;
-        let adminCurrentPage = 1;
-        let orderCurrentPage = 1;
-        let currentProductsMap = {};
-        let currentOrdersMap = {};
-        let activeModalOrderId = null;
-        let searchTimer = null;
-        const productModal = new bootstrap.Modal(document.getElementById('productModal'));
-        const orderDetailModal = new bootstrap.Modal(document.getElementById('orderDetailModal'));
-        const formatRupiah = (number) => new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', minimumFractionDigits: 0 }).format(number || 0);
-
-        function switchTab(tab) {
-            ['ringkasan', 'kelola', 'pesanan', 'promo'].forEach(t => {
-                const sec = document.getElementById('tab-' + t);
-                const lnk = document.getElementById('tab-link-' + t);
-                if (sec) sec.style.display = (t === tab ? 'block' : 'none');
-                if (lnk) lnk.classList.toggle('active', t === tab);
-            });
-            if (tab === 'kelola') loadAdminProducts(1);
-            if (tab === 'pesanan') loadOrders(1);
-            if (tab === 'promo') loadPromos();
-        }
-
-        function loadStats() {
-            authFetch('/api/admin/stats', { headers: getHeaders() })
-                .then(res => { if (res.status === 403) throw new Error('Akses ditolak'); return res.json(); })
-                .then(response => {
-                    if (response.status === 'success') {
-                        const data = response.data;
-                        document.getElementById('stat-revenue').innerText = formatRupiah(data.total_revenue);
-                        document.getElementById('stat-orders').innerText = data.total_orders;
-                        document.getElementById('stat-products').innerText = data.total_products;
-                        document.getElementById('stat-ctr').innerText = data.ctr_percentage + '%';
-
-                        const tbody = document.getElementById('low-stock-table');
-                        tbody.innerHTML = data.low_stock.length === 0 ? '<tr><td colspan="2" class="text-center text-success">Stok aman.</td></tr>' : '';
-                        data.low_stock.forEach(p => { tbody.innerHTML += `<tr><td class="text-truncate" style="max-width: 150px;">${esc(p.name)}</td><td><span class="badge badge-low-stock px-3 py-2">${Number(p.stock)}</span></td></tr>`; });
-
-                        const ctx = document.getElementById('topProductsChart').getContext('2d');
-                        if (myChart) myChart.destroy();
-                        let chartLabels = data.top_products.map(p => p.name);
-                        let chartData = data.top_products.map(p => p.total_sold);
-                        if (chartLabels.length === 0) { chartLabels = ['Belum ada']; chartData = [0]; }
-                        myChart = new Chart(ctx, { type: 'bar', data: { labels: chartLabels, datasets: [{ label: 'Terjual', data: chartData, backgroundColor: '#03AC0E', borderRadius: 6 }] }, options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } } });
-                    }
-                }).catch(err => console.error("Gagal load stats:", err));
-        }
-
-        function searchAdminProducts() {
-            clearTimeout(searchTimer);
-            searchTimer = setTimeout(() => {
-                loadAdminProducts(1);
-            }, 350);
-        }
-
-        function loadAdminProducts(page = 1) {
-            adminCurrentPage = page;
-            const search = encodeURIComponent(document.getElementById('admin-search-product').value.trim());
-            const tbody = document.getElementById('admin-product-table');
-            tbody.innerHTML = '<tr><td colspan="7" class="text-center">Memuat data...</td></tr>';
-
-            authFetch(`/api/admin/products?page=${page}&per_page=10&search=${search}`, { headers: getHeaders() })
-                .then(res => res.json())
-                .then(response => {
-                    tbody.innerHTML = '';
-                    currentProductsMap = {};
-
-                    if (!response.data || response.data.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">Produk tidak ditemukan.</td></tr>';
-                        document.getElementById('admin-pagination').innerHTML = '';
-                        return;
-                    }
-
-                    response.data.forEach(p => {
-                        const strId = String(p.id_str || p.id);
-                        currentProductsMap[strId] = p;
-
-                        let katRapi = "Umum";
-                        if (p.category) { katRapi = p.category.split('|')[0].replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()); }
-                        const thumbUrl = p.image_url || 'https://via.placeholder.com/45?text=Foto';
-
-                        tbody.innerHTML += `<tr>
-                            <td><span class="text-muted" style="font-size:0.78rem;">#${esc(strId)}</span></td>
-                            <td><img src="${esc(thumbUrl)}" style="width: 45px; height: 45px; object-fit: cover; border-radius: 6px; border: 1px solid #e2e8f0;" alt="Foto"></td>
-                            <td class="text-truncate" style="max-width: 200px;" title="${esc(p.name)}">${esc(p.name)}</td>
-                            <td><span class="badge bg-light text-dark border">${esc(katRapi)}</span></td>
-                            <td class="fw-bold">${formatRupiah(p.price)}</td>
-                            <td>
-                                <div class="d-flex align-items-center gap-1">
-                                    <input type="number" min="0" class="form-control form-control-sm quick-stock-input ${p.stock === 0 ? 'border-danger text-danger' : ''}" id="stock-input-${esc(strId)}" value="${Number(p.stock)}">
-                                    <button type="button" class="btn btn-sm btn-success" title="Simpan Stok" onclick="quickUpdateStock('${esc(strId)}')"><i class="bi bi-check-lg"></i></button>
-                                </div>
-                            </td>
-                            <td>
-                                <button type="button" class="btn btn-sm btn-outline-primary" title="Edit Lengkap & Foto" onclick="openEditModal('${esc(strId)}')"><i class="bi bi-pencil-square"></i></button>
-                                <button type="button" class="btn btn-sm btn-outline-danger ms-1" title="Hapus" onclick="deleteProduct('${esc(strId)}')"><i class="bi bi-trash"></i></button>
-                            </td>
-                        </tr>`;
-                    });
-                    renderSmartPagination(response.meta.current_page, response.meta.total_pages, 'admin-pagination', 'loadAdminProducts');
-                }).catch(err => {
-                    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger">Gagal memuat produk.</td></tr>';
-                });
-        }
-
-        function quickUpdateStock(strId) {
-            const input = document.getElementById(`stock-input-${strId}`);
-            const newStock = parseInt(input.value);
-            if (isNaN(newStock) || newStock < 0) {
-                showToast("Jumlah stok tidak valid!", false);
-                return;
-            }
-
-            authFetch(`/api/admin/products/${strId}`, {
-                method: 'PUT',
-                headers: getHeaders(),
-                body: JSON.stringify({ stock: newStock })
-            })
-            .then(res => res.json())
-            .then(res => {
-                if (res.error) throw new Error(res.error);
-                if (currentProductsMap[strId]) currentProductsMap[strId].stock = newStock;
-                input.classList.toggle('border-danger', newStock === 0);
-                input.classList.toggle('text-danger', newStock === 0);
-                loadStats();
-                showToast(`Stok produk #${strId} diperbarui menjadi ${newStock}!`);
-            })
-            .catch(err => showToast("Gagal: " + err.message, false));
-        }
-
-        function handleProductImageUpload(input) {
-            if (!input.files || !input.files[0]) return;
-            const formData = new FormData();
-            formData.append('image', input.files[0]);
-
-            showToast('Mengunggah foto produk...');
-            authFetch('/api/admin/products/upload-image', {
-                method: 'POST',
-                headers: getHeaders(false),
-                body: formData
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (data.error) throw new Error(data.error);
-                document.getElementById('productImage').value = data.image_url;
-                document.getElementById('productImagePreview').src = data.image_url;
-                showToast(data.message);
-            })
-            .catch(err => showToast('Upload gagal: ' + err.message, false));
-        }
-
-        function getStatusBadgeHtml(status) {
-            const s = (status || 'Pending').toLowerCase();
-            if (s === 'selesai') return `<span class="badge bg-success">${status}</span>`;
-            if (s === 'dibatalkan') return `<span class="badge bg-danger">${status}</span>`;
-            if (s === 'dikirim') return `<span class="badge bg-info text-dark">${status}</span>`;
-            return `<span class="badge bg-warning text-dark">${status}</span>`;
-        }
-
-        function loadOrders(page = 1) {
-            orderCurrentPage = page;
-            const statusFilter = document.getElementById('admin-order-status-filter')?.value || 'all';
-            const tbody = document.getElementById('admin-orders-table');
-            tbody.innerHTML = '<tr><td colspan="7" class="text-center">Memuat data...</td></tr>';
-
-            authFetch(`/api/admin/orders?page=${page}&per_page=10&status=${encodeURIComponent(statusFilter)}`, { headers: getHeaders() })
-                .then(res => {
-                    if (!res.ok) throw new Error("Gagal mengambil data pesanan");
-                    return res.json();
-                })
-                .then(response => {
-                    tbody.innerHTML = '';
-                    currentOrdersMap = {};
-
-                    if (!response.data || response.data.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted">Belum ada pesanan masuk.</td></tr>';
-                        document.getElementById('order-pagination').innerHTML = '';
-                        return;
-                    }
-                    
-                    response.data.forEach(o => {
-                        currentOrdersMap[o.id] = o;
-                        const buyerDisplay = o.customer_name ? `${esc(o.customer_name)} <small class="text-muted">(ID: ${Number(o.user_id)})</small>` : `User ID: ${Number(o.user_id)}`;
-                        const itemCount = o.items ? o.items.length : 0;
-
-                        tbody.innerHTML += `<tr>
-                            <td>
-                                <span class="fw-bold">#TRX-${Number(o.id)}</span>
-                                ${itemCount > 0 ? `<br><small class="text-muted">${itemCount} produk</small>` : ''}
-                            </td>
-                            <td>${buyerDisplay}</td>
-                            <td class="fw-bold text-success">${formatRupiah(o.total)}</td>
-                            <td>${esc(o.date)}</td>
-                            <td>${getStatusBadgeHtml(o.status)}</td>
-                            <td>
-                                <select class="form-select form-select-sm" onchange="updateOrderStatus(${Number(o.id)}, this.value)">
-                                    <option value="Pending" ${o.status === 'Pending' ? 'selected' : ''}>Pending</option>
-                                    <option value="Diproses" ${o.status === 'Diproses' ? 'selected' : ''}>Diproses</option>
-                                    <option value="Dikirim" ${o.status === 'Dikirim' ? 'selected' : ''}>Dikirim</option>
-                                    <option value="Selesai" ${o.status === 'Selesai' ? 'selected' : ''}>Selesai</option>
-                                    <option value="Dibatalkan" ${o.status === 'Dibatalkan' ? 'selected' : ''}>Dibatalkan</option>
-                                </select>
-                            </td>
-                            <td>
-                                <button type="button" class="btn btn-sm btn-outline-success fw-semibold" onclick="openOrderDetail(${Number(o.id)})">
-                                    <i class="bi bi-eye"></i> Detail
-                                </button>
-                            </td>
-                        </tr>`;
-                    });
-                    renderSmartPagination(response.meta.current_page, response.meta.total_pages, 'order-pagination', 'loadOrders');
-                })
-                .catch(err => {
-                    console.error(err);
-                    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger">Gagal memuat data. Periksa koneksi atau database.</td></tr>';
-                });
-        }
-
-        function openOrderDetail(orderId) {
-            const o = currentOrdersMap[orderId];
-            if (!o) return;
-            activeModalOrderId = orderId;
-
-            document.getElementById('detail-order-title').innerText = `Detail Pesanan #TRX-${o.id}`;
-            document.getElementById('detail-order-invoice').innerText = o.invoice || `INV/TP/2026/${o.id}`;
-            document.getElementById('detail-buyer-name').innerText = o.customer_name || `User #${o.user_id}`;
-            document.getElementById('detail-buyer-email').innerText = o.customer_email || `User ID: ${o.user_id}`;
-            document.getElementById('detail-order-date').innerText = o.date || '-';
-            document.getElementById('detail-payment-method').innerText = o.payment_method || 'Transfer Bank / E-Wallet';
-            document.getElementById('detail-tracking-number').innerText = o.tracking_number || `TP-${100000 + o.id}`;
-            document.getElementById('detail-status-badge').innerHTML = getStatusBadgeHtml(o.status);
-            document.getElementById('detail-status-select').value = o.status || 'Pending';
-
-            const addr = o.shipping_address || 'Alamat belum dicantumkan';
-            document.getElementById('detail-shipping-address').innerText = addr;
-
-            const gmapsBtn = document.getElementById('detail-gmaps-link');
-            const gpsMatch = addr.match(/GPS:\s*(-?\d+\.\d+),\s*(-?\d+\.\d+)/i);
-            if (gpsMatch) {
-                gmapsBtn.href = `https://www.google.com/maps?q=${gpsMatch[1]},${gpsMatch[2]}`;
-                gmapsBtn.classList.remove('d-none');
-            } else {
-                gmapsBtn.classList.add('d-none');
-            }
-
-            const itemsBody = document.getElementById('detail-order-items');
-            itemsBody.innerHTML = '';
-
-            if (!o.items || o.items.length === 0) {
-                itemsBody.innerHTML = '<tr><td colspan="4" class="text-center text-muted py-3">Rincian item produk tidak tersedia untuk transaksi lama.</td></tr>';
-            } else {
-                o.items.forEach(item => {
-                    const thumb = item.image_url || 'https://via.placeholder.com/40?text=Foto';
-                    itemsBody.innerHTML += `
-                        <tr>
-                            <td>
-                                <div class="d-flex align-items-center gap-2">
-                                    <img src="${esc(thumb)}" style="width: 40px; height: 40px; object-fit: cover; border-radius: 6px; border: 1px solid #dee2e6;" alt="Foto">
-                                    <div>
-                                        <div class="fw-semibold small">${esc(item.name)}</div>
-                                        <small class="text-muted">ID: #${esc(item.product_id)}</small>
-                                    </div>
-                                </div>
-                            </td>
-                            <td class="text-end small">${formatRupiah(item.price)}</td>
-                            <td class="text-center small fw-bold">${Number(item.qty)}x</td>
-                            <td class="text-end small fw-bold">${formatRupiah(item.subtotal)}</td>
-                        </tr>`;
-                });
-            }
-
-            document.getElementById('detail-order-total').innerText = formatRupiah(o.total);
-            orderDetailModal.show();
-        }
-
-        function updateOrderStatusFromModal(newStatus) {
-            if (!activeModalOrderId) return;
-            updateOrderStatus(activeModalOrderId, newStatus, true);
-        }
-
-        function renderSmartPagination(current, total, elementId, functionName) {
-            const pag = document.getElementById(elementId); pag.innerHTML = '';
-            if (total <= 1) return;
-
-            let prevDisabled = current === 1 ? 'disabled' : '';
-            pag.innerHTML += `<li class="page-item ${prevDisabled}"><button class="page-link" onclick="${functionName}(${current - 1})"><i class="bi bi-chevron-left"></i></button></li>`;
-
-            let startPage = Math.max(1, current - 2);
-            let endPage = Math.min(total, startPage + 4);
-            if (endPage - startPage < 4) startPage = Math.max(1, endPage - 4);
-
-            if (startPage > 1) {
-                pag.innerHTML += `<li class="page-item"><button class="page-link" onclick="${functionName}(1)">1</button></li>`;
-                if (startPage > 2) pag.innerHTML += `<li class="page-item disabled"><span class="page-link">...</span></li>`;
-            }
-
-            for (let i = startPage; i <= endPage; i++) {
-                pag.innerHTML += `<li class="page-item ${i === current ? 'active' : ''}"><button class="page-link" onclick="${functionName}(${i})">${i}</button></li>`;
-            }
-
-            if (endPage < total) {
-                if (endPage < total - 1) pag.innerHTML += `<li class="page-item disabled"><span class="page-link">...</span></li>`;
-                pag.innerHTML += `<li class="page-item"><button class="page-link" onclick="${functionName}(${total})">${total}</button></li>`;
-            }
-
-            let nextDisabled = current === total ? 'disabled' : '';
-            pag.innerHTML += `<li class="page-item ${nextDisabled}"><button class="page-link" onclick="${functionName}(${current + 1})"><i class="bi bi-chevron-right"></i></button></li>`;
-        }
-
-        function updateOrderStatus(orderId, newStatus, keepModalOpen = false) {
-            authFetch(`/api/admin/orders/${orderId}`, {
-                method: 'PUT',
-                headers: getHeaders(),
-                body: JSON.stringify({ status: newStatus })
-            }).then(res => res.json()).then(data => {
-                if (data.error) showToast("Gagal: " + data.error, false);
-                else {
-                    if (currentOrdersMap[orderId]) {
-                        currentOrdersMap[orderId].status = newStatus;
-                    }
-                    if (keepModalOpen) {
-                        document.getElementById('detail-status-badge').innerHTML = getStatusBadgeHtml(newStatus);
-                    }
-                    loadOrders(orderCurrentPage);
-                    loadStats();
-                    showToast("Status pesanan diperbarui!");
-                }
-            });
-        }
-
-        function openAddModal() {
-            document.getElementById('productId').value = '';
-            document.getElementById('productName').value = '';
-            document.getElementById('productCategory').value = '';
-            document.getElementById('productPrice').value = 0;
-            document.getElementById('productStock').value = 10;
-            document.getElementById('productImage').value = '';
-            document.getElementById('productImageFile').value = '';
-            document.getElementById('productImagePreview').src = 'https://via.placeholder.com/80?text=Foto';
-            document.getElementById('productDesc').value = '';
-            document.getElementById('modalTitle').innerText = 'Tambah Produk Baru';
-            productModal.show();
-        }
-
-        function openEditModal(strId) {
-            const p = currentProductsMap[strId];
-            if (!p) {
-                showToast("Data produk tidak ditemukan.", false);
-                return;
-            }
-            let katRapi = "Umum";
-            if (p.category) { katRapi = p.category.split('|')[0].replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()); }
-
-            document.getElementById('productId').value = strId;
-            document.getElementById('productName').value = p.name || '';
-            document.getElementById('productCategory').value = katRapi;
-            document.getElementById('productPrice').value = p.price || 0;
-            document.getElementById('productStock').value = p.stock || 0;
-            document.getElementById('productImage').value = p.image_url || '';
-            document.getElementById('productImageFile').value = '';
-            document.getElementById('productImagePreview').src = p.image_url || 'https://via.placeholder.com/80?text=Foto';
-            document.getElementById('productDesc').value = p.description || '';
-            
-            document.getElementById('modalTitle').innerText = `Edit Produk #${strId}`;
-            productModal.show();
-        }
-
-        function saveProduct() {
-            const id = document.getElementById('productId').value.trim();
-            const data = {
-                name: document.getElementById('productName').value,
-                category: document.getElementById('productCategory').value,
-                price: document.getElementById('productPrice').value,
-                stock: document.getElementById('productStock').value,
-                image_url: document.getElementById('productImage').value,
-                description: document.getElementById('productDesc').value
-            };
-            const url = id ? `/api/admin/products/${id}` : '/api/admin/products';
-            const method = id ? 'PUT' : 'POST';
-
-            authFetch(url, { method: method, headers: getHeaders(), body: JSON.stringify(data) })
-            .then(res => res.json())
-            .then(res => {
-                if (res.error) throw new Error(res.error);
-                productModal.hide();
-                loadAdminProducts(adminCurrentPage);
-                loadStats();
-                showToast(id ? "Produk berhasil diupdate!" : "Produk berhasil ditambahkan!");
-            })
-            .catch(err => showToast("Gagal: " + err.message, false));
-        }
-
-        function deleteProduct(strId) {
-            if (confirm(`Yakin ingin menghapus produk #${strId}?`)) {
-                authFetch(`/api/admin/products/${strId}`, { method: 'DELETE', headers: getHeaders() })
-                    .then(res => res.json())
-                    .then(res => {
-                        if (res.error) showToast("Gagal: " + res.error, false);
-                        else { loadAdminProducts(adminCurrentPage); loadStats(); showToast("Produk dihapus."); }
-                    });
-            }
-        }
-
-        function retrainAiModel() {
-            const btn = document.getElementById('btn-retrain-ai');
-            btn.disabled = true;
-            btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> Melatih AI...';
-            authFetch('/api/admin/ai/retrain', { method: 'POST', headers: getHeaders() })
-                .then(res => res.json().then(d => ({ ok: res.ok, d })))
-                .then(({ ok, d }) => {
-                    if (!ok) throw new Error(d.error || 'Gagal melatih ulang AI');
-                    showToast(d.message || 'Model AI berhasil dilatih ulang!');
-                })
-                .catch(err => showToast(err.message, false))
-                .finally(() => {
-                    btn.disabled = false;
-                    btn.innerHTML = '<i class="bi bi-cpu me-1"></i> Latih Ulang AI';
-                });
-        }
-
-        function loadPromos() {
-            const tbody = document.getElementById('admin-promos-table');
-            if (!tbody) return;
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center">Memuat...</td></tr>';
-            authFetch('/api/admin/promos', { headers: getHeaders() })
-                .then(r => r.json())
-                .then(res => {
-                    const list = res.data || [];
-                    if (list.length === 0) {
-                        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted">Belum ada promo.</td></tr>';
-                        return;
-                    }
-                    tbody.innerHTML = '';
-                    list.forEach(p => {
-                        tbody.innerHTML += `<tr>
-                            <td class="fw-bold text-success">${esc(p.code)}</td>
-                            <td>${esc(p.discount_type)}</td>
-                            <td>${p.discount_type === 'percent' ? `${Number(p.value)}%` : formatRupiah(p.value)}</td>
-                            <td>${formatRupiah(p.min_purchase)}</td>
-                            <td><span class="badge ${p.is_active ? 'bg-success' : 'bg-secondary'}">${p.is_active ? 'Aktif' : 'Nonaktif'}</span></td>
-                            <td><button type="button" class="btn btn-sm btn-outline-primary" onclick="togglePromo(${Number(p.id)})">${p.is_active ? 'Nonaktifkan' : 'Aktifkan'}</button></td>
-                        </tr>`;
-                    });
-                })
-                .catch(() => { tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger">Gagal memuat promo.</td></tr>'; });
-        }
-
-        function createPromoCode(e) {
-            e.preventDefault();
-            const payload = {
-                code: document.getElementById('promo-code').value.trim().toUpperCase(),
-                discount_type: document.getElementById('promo-type').value,
-                value: document.getElementById('promo-value').value,
-                min_purchase: document.getElementById('promo-min').value,
-                description: document.getElementById('promo-desc').value.trim()
-            };
-            authFetch('/api/admin/promos', { method: 'POST', headers: getHeaders(), body: JSON.stringify(payload) })
-                .then(r => r.json().then(d => ({ ok: r.ok, d })))
-                .then(({ ok, d }) => {
-                    if (!ok) throw new Error(d.error || 'Gagal membuat promo');
-                    e.target.reset();
-                    loadPromos();
-                    showToast(d.message || 'Promo dibuat!');
-                })
-                .catch(err => showToast(err.message, false));
-        }
-
-        function togglePromo(id) {
-            authFetch(`/api/admin/promos/${id}/toggle`, { method: 'POST', headers: getHeaders() })
-                .then(r => r.json())
-                .then(() => loadPromos());
-        }
-
-        document.addEventListener('DOMContentLoaded', async () => {
-            const oauthUser = await TokoPintar.exchangeOAuthSession();
-            if (oauthUser) {
-                token = localStorage.getItem('token');
-                role = localStorage.getItem('user_role');
-                userName = localStorage.getItem('user_name');
-                userId = localStorage.getItem('user_id');
-            }
-            if (!token || (role !== 'admin' && role !== 'pedagang')) {
-                alert("Akses Ditolak! Anda bukan Admin/Pedagang atau belum login.");
-                window.location.href = '/api/auth/view/login';
-                return;
-            }
-            if (userName) { document.getElementById('seller-name').innerText = userName; }
-            if (userId) { document.getElementById('store-link').href = `/api/products/view?seller_id=${userId}`; }
-            if (role === 'admin') { document.getElementById('tab-link-promo')?.classList.remove('d-none'); }
-            loadStats();
+        const top = d.top_products || [];
+        const ctx = document.getElementById('topProductsChart').getContext('2d');
+        if (topChartInstance) topChartInstance.destroy();
+        topChartInstance = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels: top.map(x => x.name),
+            datasets: [{
+              label: 'Terjual',
+              data: top.map(x => x.total_sold),
+              backgroundColor: '#03ac0e',
+              borderRadius: 6
+            }]
+          },
+          options: {
+            responsive: true,
+            plugins: { legend: { display: false } },
+            scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+          }
         });
-    </script>
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    async function loadProducts(page = 1) {
+      const search = document.getElementById('search-product').value.trim();
+      const tbody = document.getElementById('products-table-body');
+      try {
+        const res = await fetch(`/api/admin/products?page=${page}&per_page=10&search=${encodeURIComponent(search)}`, {
+          headers: authHeaders(false)
+        });
+        const json = await res.json();
+        cachedProducts = json.data || [];
+        const meta = json.meta || {};
+        if (!cachedProducts.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Tidak ada produk.</td></tr>';
+        } else {
+          tbody.innerHTML = cachedProducts.map(p => {
+            const vText = Array.isArray(p.variants) ? p.variants.join(', ') : (p.variants || '-');
+            return `
+              <tr>
+                <td>
+                  <div class="d-flex align-items-center gap-2">
+                    <img src="${p.image_url || 'https://via.placeholder.com/48'}" class="prod-thumb" onerror="this.src='https://via.placeholder.com/48'" />
+                    <div>
+                      <div class="fw-semibold">${p.name}</div>
+                      <small class="text-muted">ID: ${p.id}</small>
+                    </div>
+                  </div>
+                </td>
+                <td><span class="badge bg-light text-dark border">${p.category}</span></td>
+                <td class="fw-semibold text-success">${formatRp(p.price)}</td>
+                <td>${p.stock}</td>
+                <td><small class="text-muted">${vText || '-'}</small></td>
+                <td class="text-end">
+                  <button class="btn btn-sm btn-outline-primary me-1" onclick="editProduct('${p.id}')"><i class="bi bi-pencil"></i></button>
+                  <button class="btn btn-sm btn-outline-danger" onclick="deleteProduct('${p.id}')"><i class="bi bi-trash"></i></button>
+                </td>
+              </tr>
+            `;
+          }).join('');
+        }
+        document.getElementById('products-meta').textContent =
+          `Halaman ${meta.current_page || 1} dari ${meta.total_pages || 1} (${meta.total_items || 0} produk)`;
+        renderPagination('products-pagination', meta.current_page || 1, meta.total_pages || 1, loadProducts);
+      } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-4">Gagal memuat produk.</td></tr>';
+      }
+    }
+
+    function openProductModal() {
+      document.getElementById('productModalTitle').textContent = 'Tambah Produk';
+      document.getElementById('prod-id').value = '';
+      document.getElementById('prod-name').value = '';
+      document.getElementById('prod-category').value = 'Umum';
+      document.getElementById('prod-price').value = '';
+      document.getElementById('prod-stock').value = '';
+      document.getElementById('prod-image-url').value = '';
+      document.getElementById('prod-description').value = '';
+      document.getElementById('prod-variants').value = '';
+      productModalInstance.show();
+    }
+
+    function editProduct(id) {
+      const p = cachedProducts.find(x => String(x.id) === String(id));
+      if (!p) return;
+      document.getElementById('productModalTitle').textContent = 'Edit Produk';
+      document.getElementById('prod-id').value = p.id;
+      document.getElementById('prod-name').value = p.name;
+      document.getElementById('prod-category').value = p.category || 'Umum';
+      document.getElementById('prod-price').value = p.price;
+      document.getElementById('prod-stock').value = p.stock;
+      document.getElementById('prod-image-url').value = p.image_url || '';
+      document.getElementById('prod-description').value = p.description || '';
+      document.getElementById('prod-variants').value = Array.isArray(p.variants) ? p.variants.join(', ') : '';
+      productModalInstance.show();
+    }
+
+    async function uploadProductImage() {
+      const fileInput = document.getElementById('prod-image-file');
+      if (!fileInput.files.length) return alert('Pilih file gambar dulu.');
+      const fd = new FormData();
+      fd.append('image', fileInput.files[0]);
+      const res = await fetch('/api/admin/products/upload-image', {
+        method: 'POST',
+        headers: authHeaders(false),
+        body: fd
+      });
+      const data = await res.json();
+      if (res.ok) {
+        document.getElementById('prod-image-url').value = data.image_url;
+        alert('Foto berhasil diunggah!');
+      } else {
+        alert(data.error || 'Gagal upload foto.');
+      }
+    }
+
+    async function saveProduct() {
+      const id = document.getElementById('prod-id').value.trim();
+      const rawVariants = document.getElementById('prod-variants').value.trim();
+      const variants = rawVariants ? rawVariants.split(',').map(v => v.trim()).filter(Boolean) : [];
+      const payload = {
+        name: document.getElementById('prod-name').value.trim(),
+        category: document.getElementById('prod-category').value.trim(),
+        price: Number(document.getElementById('prod-price').value || 0),
+        stock: Number(document.getElementById('prod-stock').value || 0),
+        image_url: document.getElementById('prod-image-url').value.trim(),
+        description: document.getElementById('prod-description').value.trim(),
+        variants
+      };
+      const url = id ? `/api/admin/products/${id}` : '/api/admin/products';
+      const method = id ? 'PUT' : 'POST';
+      const res = await fetch(url, {
+        method,
+        headers: authHeaders(true),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      alert(data.message || data.error);
+      if (res.ok) {
+        productModalInstance.hide();
+        loadProducts(1);
+      }
+    }
+
+    async function deleteProduct(id) {
+      if (!confirm('Yakin hapus produk ini?')) return;
+      const res = await fetch(`/api/admin/products/${id}`, {
+        method: 'DELETE',
+        headers: authHeaders(false)
+      });
+      const data = await res.json();
+      alert(data.message || data.error);
+      if (res.ok) loadProducts(1);
+    }
+
+    async function loadOrders(page = 1) {
+      const status = document.getElementById('filter-order-status').value;
+      const tbody = document.getElementById('orders-table-body');
+      try {
+        const res = await fetch(`/api/admin/orders?page=${page}&per_page=10&status=${encodeURIComponent(status)}`, {
+          headers: authHeaders(false)
+        });
+        const json = await res.json();
+        const rows = json.data || [];
+        const meta = json.meta || {};
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Tidak ada pesanan.</td></tr>';
+        } else {
+          tbody.innerHTML = rows.map(o => {
+            const itemsHtml = (o.items || []).map(it =>
+              `<div>${it.qty}x ${it.name}${it.variant_label ? ` <span class="badge bg-light text-dark border">${it.variant_label}</span>` : ''}</div>`
+            ).join('');
+            const proofLink = o.shipment_proof_url
+              ? `<br><a href="${o.shipment_proof_url}" target="_blank" class="small"><i class="bi bi-image"></i> Bukti Kirim</a>`
+              : '';
+            return `
+              <tr>
+                <td>
+                  <div class="fw-semibold">${o.invoice}</div>
+                  <small class="text-muted">${o.date}</small>
+                </td>
+                <td>
+                  <div>${o.customer_name}</div>
+                  <small class="text-muted">${o.customer_email}</small>
+                </td>
+                <td class="small">
+                  ${itemsHtml}
+                  <div class="text-muted mt-1"><i class="bi bi-geo-alt"></i> ${o.shipping_address}</div>
+                </td>
+                <td class="fw-semibold text-success">
+                  ${formatRp(o.total)}
+                  <div class="small text-muted">${o.payment_status || 'unpaid'}</div>
+                </td>
+                <td>
+                  <span class="badge bg-info text-dark">${o.status}</span>
+                  <div class="small text-muted mt-1">Resi: ${o.tracking_number}</div>
+                  ${proofLink}
+                </td>
+                <td class="text-end">
+                  <select class="form-select form-select-sm d-inline-block w-auto" onchange="if(this.value) updateOrderWithProof(${o.id}, this.value); this.value='';">
+                    <option value="">Ubah Status...</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Diproses">Diproses</option>
+                    <option value="Dikirim">Dikirim</option>
+                    <option value="Selesai">Selesai</option>
+                    <option value="Dibatalkan">Dibatalkan</option>
+                  </select>
+                </td>
+              </tr>
+            `;
+          }).join('');
+        }
+        document.getElementById('orders-meta').textContent =
+          `Halaman ${meta.current_page || 1} dari ${meta.total_pages || 1} (${meta.total_items || 0} pesanan)`;
+        renderPagination('orders-pagination', meta.current_page || 1, meta.total_pages || 1, loadOrders);
+      } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-4">Gagal memuat pesanan.</td></tr>';
+      }
+    }
+
+    async function updateOrderWithProof(orderId, status) {
+      let tracking_number = null;
+      let shipment_proof_url = null;
+      if (status === 'Dikirim') {
+        tracking_number = prompt('Masukkan nomor resi pengiriman (opsional):') || '';
+        shipment_proof_url = prompt('Masukkan URL foto bukti kirim (opsional):') || '';
+      }
+      const res = await fetch(`/api/admin/orders/${orderId}`, {
+        method: 'PUT',
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          status,
+          ...(tracking_number !== null && { tracking_number }),
+          ...(shipment_proof_url !== null && { shipment_proof_url })
+        })
+      });
+      const data = await res.json();
+      alert(data.message || data.error);
+      if (res.ok) loadOrders(1);
+    }
+
+    function exportOrdersCSV() {
+      const tk = localStorage.getItem('token') || '';
+      window.open(`/api/features/orders/export-csv?token=${encodeURIComponent(tk)}`, '_blank');
+    }
+
+    async function loadComplaints() {
+      const tbody = document.getElementById('complaints-table-body');
+      if (!tbody) return;
+      try {
+        const res = await fetch('/api/features/complaints', { headers: authHeaders(false) });
+        const json = await res.json();
+        const rows = json.data || [];
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-4">Belum ada komplain atau retur.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map(c => `
+          <tr>
+            <td>#${c.order_id}</td>
+            <td>${c.buyer_name || '-'}</td>
+            <td>${c.reason || '-'}</td>
+            <td>${c.proof_url ? `<a href="${c.proof_url}" target="_blank">Lihat</a>` : '-'}</td>
+            <td><span class="badge bg-warning text-dark">${c.status}</span></td>
+            <td>
+              <button class="btn btn-sm btn-success me-1" onclick="resolveComplaint(${c.id}, 'Disetujui')">Setujui</button>
+              <button class="btn btn-sm btn-danger" onclick="resolveComplaint(${c.id}, 'Ditolak')">Tolak</button>
+            </td>
+          </tr>
+        `).join('');
+      } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-4">Gagal memuat komplain.</td></tr>';
+      }
+    }
+
+    async function resolveComplaint(id, status) {
+      const note = prompt(`Catatan untuk status "${status}" (opsional):`) || '';
+      const res = await fetch(`/api/features/complaints/${id}`, {
+        method: 'PUT',
+        headers: authHeaders(true),
+        body: JSON.stringify({ status, admin_note: note })
+      });
+      const data = await res.json();
+      alert(data.message || data.error);
+      if (res.ok) loadComplaints();
+    }
+
+    async function loadPromos() {
+      const tbody = document.getElementById('promos-table-body');
+      try {
+        const res = await fetch('/api/admin/promos', { headers: authHeaders(false) });
+        const json = await res.json();
+        if (!res.ok) {
+          tbody.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-4">${json.error || 'Khusus Admin.'}</td></tr>`;
+          return;
+        }
+        const rows = json.data || [];
+        tbody.innerHTML = rows.length
+          ? rows.map(p => `
+              <tr>
+                <td class="fw-bold">${p.code}</td>
+                <td>${p.discount_type}</td>
+                <td>${p.discount_type === 'percent' ? p.value + '%' : formatRp(p.value)}</td>
+                <td>${formatRp(p.min_purchase)}</td>
+                <td><span class="badge ${p.is_active ? 'bg-success' : 'bg-secondary'}">${p.is_active ? 'Aktif' : 'Nonaktif'}</span></td>
+                <td class="text-end">
+                  <button class="btn btn-sm btn-outline-secondary" onclick="togglePromo(${p.id})">Toggle</button>
+                </td>
+              </tr>
+            `).join('')
+          : '<tr><td colspan="6" class="text-center text-muted py-4">Belum ada promo.</td></tr>';
+      } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-danger py-4">Gagal memuat promo.</td></tr>';
+      }
+    }
+
+    async function savePromo() {
+      const payload = {
+        code: document.getElementById('promo-code').value.trim(),
+        description: document.getElementById('promo-desc').value.trim(),
+        discount_type: document.getElementById('promo-type').value,
+        value: Number(document.getElementById('promo-value').value || 0),
+        min_purchase: Number(document.getElementById('promo-min').value || 0),
+        max_discount: document.getElementById('promo-max').value || null,
+        is_active: true
+      };
+      const res = await fetch('/api/admin/promos', {
+        method: 'POST',
+        headers: authHeaders(true),
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      alert(data.message || data.error);
+      if (res.ok) {
+        promoModalInstance.hide();
+        loadPromos();
+      }
+    }
+
+    async function togglePromo(id) {
+      const res = await fetch(`/api/admin/promos/${id}/toggle`, {
+        method: 'POST',
+        headers: authHeaders(false)
+      });
+      const data = await res.json();
+      if (res.ok) loadPromos();
+      else alert(data.error || 'Gagal mengubah promo.');
+    }
+
+    async function retrainAI() {
+      const btn = document.getElementById('btn-retrain');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span> Melatih...';
+      try {
+        const res = await fetch('/api/admin/ai/retrain', {
+          method: 'POST',
+          headers: authHeaders(false)
+        });
+        const data = await res.json();
+        alert(data.message || data.error);
+      } catch (e) {
+        alert('Gagal menghubungi server.');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-cpu me-1"></i> Latih Ulang AI';
+      }
+    }
+
+    function renderPagination(containerId, current, total, callback) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      let html = '';
+      for (let i = 1; i <= total; i++) {
+        html += `<button class="btn ${i === current ? 'btn-success' : 'btn-outline-secondary'}" onclick="${callback.name}(${i})">${i}</button>`;
+      }
+      el.innerHTML = html;
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      if (!localStorage.getItem('token')) {
+        alert('Silakan login terlebih dahulu.');
+        window.location.href = '/';
+        return;
+      }
+      try {
+        const u = JSON.parse(localStorage.getItem('user') || '{}');
+        document.getElementById('staff-info').textContent = u.name ? `${u.name} (${u.role || 'staff'})` : 'Staff Aktif';
+      } catch (e) {
+        document.getElementById('staff-info').textContent = 'Staff Aktif';
+      }
+      productModalInstance = new bootstrap.Modal(document.getElementById('productModal'));
+      promoModalInstance = new bootstrap.Modal(document.getElementById('promoModal'));
+      loadStats();
+    });
+  </script>
 </body>
 </html>

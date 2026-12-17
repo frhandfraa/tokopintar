@@ -28,7 +28,8 @@ def create_app(test_config=None):
     from app.routes.orders import orders_bp
     from app.routes.profile import profile_bp
     from app.routes.cart import cart_bp
-
+    from app.routes.features import features_bp
+    app.register_blueprint(features_bp)
     app.register_blueprint(profile_bp)
     app.register_blueprint(orders_bp)
     app.register_blueprint(cart_bp)

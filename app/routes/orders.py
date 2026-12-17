@@ -17,7 +17,9 @@ from app.models import (
     Review,
     User,
 )
+from app.utils import push_notification
 from ai_service.storage import is_allowed_file, upload_media_file
+
 orders_bp = Blueprint("orders", __name__, url_prefix="/api/orders")
 
 COURIER_OPTIONS = {
@@ -101,9 +103,11 @@ def serialize_order(order: Order):
         )
         qty = item.quantity or 1
         unit_price = float(item.price or (prod.price if prod else 0))
+        variant_name = getattr(item, "variant_name", "") or ""
 
         items_data.append({
             "product_id": str(item.product_id),
+            "variant_name": variant_name,
             "name": prod_name,
             "image_url": prod_img,
             "qty": qty,
@@ -115,6 +119,8 @@ def serialize_order(order: Order):
         "invoice": f"INV/TP/{year}/{order_id:04d}" if order_id else "INV/TP/0000",
         "status": (order.status or "Pending").lower(),
         "status_label": order.status or "Pending",
+        "payment_status": (getattr(order, "payment_status", None) or "unpaid").lower(),
+        "shipment_proof_url": getattr(order, "shipment_proof_url", None) or "",
         "total_price": float(order.total or 0),
         "shipping_cost": float(order.shipping_cost or 0),
         "discount": float(order.discount or 0),
@@ -201,10 +207,11 @@ def checkout_order():
     try:
         subtotal = 0.0
         validated_items = []
-        grouped_qty = {}
+        grouped_items = {}
 
         for item in items:
             raw_pid = item.get("product_id") or item.get("id")
+            v_name = str(item.get("variant_name") or item.get("variant") or "").strip()
             try:
                 qty = int(item.get("quantity") or item.get("qty") or 1)
                 pid = int(str(raw_pid).strip())
@@ -213,25 +220,52 @@ def checkout_order():
 
             if qty <= 0:
                 continue
-            grouped_qty[pid] = grouped_qty.get(pid, 0) + qty
+            key = (pid, v_name)
+            grouped_items[key] = grouped_items.get(key, 0) + qty
 
         # Urutkan product_id dan kunci baris di PostgreSQL Neon (anti-deadlock & anti-race condition)
-        for pid in sorted(grouped_qty.keys()):
-            qty = grouped_qty[pid]
+        locked_products = {}
+        for pid in sorted({k[0] for k in grouped_items.keys()}):
             product = db.session.query(Product).filter(Product.id == pid).with_for_update().first()
             if not product:
                 db.session.rollback()
                 return jsonify({"error": f"Produk #{pid} tidak ditemukan"}), 404
+            locked_products[pid] = product
 
-            if (product.stock or 0) < qty:
-                db.session.rollback()
-                return jsonify({
-                    "error": f"Stok '{product.name}' tidak mencukupi (sisa {product.stock or 0})"
-                }), 400
+        for (pid, v_name), qty in grouped_items.items():
+            product = locked_products[pid]
+            variants = product.get_variants() if hasattr(product, "get_variants") else []
 
-            unit_price = float(product.price or 0)
-            subtotal += unit_price * qty
-            validated_items.append((product, qty, unit_price))
+            if variants:
+                matched_variant = None
+                if v_name:
+                    for v in variants:
+                        if v["name"].lower() == v_name.lower():
+                            matched_variant = v
+                            break
+                if not matched_variant:
+                    db.session.rollback()
+                    return jsonify({"error": f"Pilih jenis/varian yang valid untuk '{product.name}'"}), 400
+
+                if int(matched_variant["stock"]) < qty:
+                    db.session.rollback()
+                    return jsonify({
+                        "error": f"Stok '{product.name} ({matched_variant['name']})' tidak mencukupi (sisa {matched_variant['stock']})"
+                    }), 400
+
+                unit_price = float(matched_variant["price"])
+                subtotal += unit_price * qty
+                validated_items.append((product, qty, unit_price, matched_variant["name"]))
+            else:
+                if (product.stock or 0) < qty:
+                    db.session.rollback()
+                    return jsonify({
+                        "error": f"Stok '{product.name}' tidak mencukupi (sisa {product.stock or 0})"
+                    }), 400
+
+                unit_price = float(product.price or 0)
+                subtotal += unit_price * qty
+                validated_items.append((product, qty, unit_price, ""))
 
         if not validated_items:
             db.session.rollback()
@@ -257,6 +291,7 @@ def checkout_order():
             user_id=user_id,
             total=grand_total,
             status="Pending",
+            payment_status="unpaid",
             shipping_address=shipping_address,
             payment_method=payment_method,
             courier=courier_label,
@@ -268,14 +303,28 @@ def checkout_order():
         db.session.flush()
         order.tracking_number = f"TP-{100000 + order.id}"
 
-        purchased_pids = []
-        for product, qty, unit_price in validated_items:
-            product.stock = max(0, (product.stock or 0) - qty)
-            purchased_pids.append(product.id)
+        purchased_pids = set()
+        seller_ids = set()
+        for product, qty, unit_price, v_name in validated_items:
+            variants = product.get_variants() if hasattr(product, "get_variants") else []
+            if variants and v_name:
+                for v in variants:
+                    if v["name"].lower() == v_name.lower():
+                        v["stock"] = max(0, int(v["stock"]) - qty)
+                        break
+                product.set_variants(variants)
+            else:
+                product.stock = max(0, (product.stock or 0) - qty)
+
+            purchased_pids.add(product.id)
+            if product.seller_id:
+                seller_ids.add(product.seller_id)
+
             db.session.add(
                 OrderItem(
                     order_id=order.id,
                     product_id=product.id,
+                    variant_name=v_name or None,
                     quantity=qty,
                     price=unit_price,
                 )
@@ -291,8 +340,16 @@ def checkout_order():
 
         if purchased_pids:
             CartItem.query.filter(
-                CartItem.user_id == user_id, CartItem.product_id.in_(purchased_pids)
+                CartItem.user_id == user_id, CartItem.product_id.in_(list(purchased_pids))
             ).delete(synchronize_session=False)
+
+        for sid in seller_ids:
+            push_notification(
+                sid,
+                "Pesanan Baru Masuk",
+                f"Pesanan #{order.id} baru dibuat pembeli (Rp {int(grand_total):,}).",
+                "/api/admin/dashboard",
+            )
 
         db.session.commit()
 
@@ -325,6 +382,14 @@ def complete_order(order_id):
         return jsonify({"error": "Pesanan yang sudah dibatalkan tidak bisa diselesaikan"}), 400
 
     order.status = "Selesai"
+    seller_ids = {item.product.seller_id for item in order.items if item.product and item.product.seller_id}
+    for sid in seller_ids:
+        push_notification(
+            sid,
+            "Pesanan Selesai",
+            f"Pembeli telah mengonfirmasi penerimaan pesanan #{order.id}.",
+            "/api/admin/dashboard",
+        )
     db.session.commit()
     return jsonify({
         "message": "Pesanan dikonfirmasi selesai! Silakan beri ulasan & bukti foto/video."
@@ -349,7 +414,16 @@ def cancel_order(order_id):
     for item in order.items:
         prod = Product.query.get(item.product_id)
         if prod:
-            prod.stock = int(prod.stock or 0) + int(item.quantity or 0)
+            variants = prod.get_variants() if hasattr(prod, "get_variants") else []
+            v_name = getattr(item, "variant_name", "") or ""
+            if variants and v_name:
+                for v in variants:
+                    if v["name"].lower() == v_name.lower():
+                        v["stock"] = int(v["stock"]) + int(item.quantity or 0)
+                        break
+                prod.set_variants(variants)
+            else:
+                prod.stock = int(prod.stock or 0) + int(item.quantity or 0)
 
     order.status = "Dibatalkan"
     db.session.commit()
