@@ -223,10 +223,15 @@ def checkout_order():
             key = (pid, v_name)
             grouped_items[key] = grouped_items.get(key, 0) + qty
 
-        # Urutkan product_id dan kunci baris di PostgreSQL Neon (anti-deadlock & anti-race condition)
+        # Urutkan product_id dan kunci baris khusus tabel products di PostgreSQL Neon (anti-outer-join error & anti-deadlock)
         locked_products = {}
         for pid in sorted({k[0] for k in grouped_items.keys()}):
-            product = db.session.query(Product).filter(Product.id == pid).with_for_update().first()
+            product = (
+                Product.query
+                .filter_by(id=pid)
+                .with_for_update(of=Product)
+                .first()
+            )
             if not product:
                 db.session.rollback()
                 return jsonify({"error": f"Produk #{pid} tidak ditemukan"}), 404
